@@ -215,4 +215,25 @@ public class EngineTests
         Assert.Equal(1, JsonMerge.ParseObject(box.ReadHome("c.json"), "t")["a"]!.GetValue<int>());
         Assert.Equal(["merge:~/c.json"], StateStore.Load(box.Host()).Targets.Keys);
     }
+
+    [Fact]
+    public void Per_os_declarations_of_one_path_keep_updating_it()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("win.md", "windows");
+        box.RepoFile("linux.md", "v1");
+        box.RepoFile("fleetcfg.jsonc", """
+            { "agent": {}, "files": [
+                { "src": "win.md", "dest": "~/x.md", "when": { "os": ["windows"] } },
+                { "src": "linux.md", "dest": "~/x.md", "when": { "os": ["linux"] } } ] }
+            """);
+        MakeEngine(box).Apply(box.Repo, dryRun: false);
+        box.RepoFile("linux.md", "v2");
+
+        ApplyReport second = MakeEngine(box).Apply(box.Repo, dryRun: false);
+
+        Assert.True(second.Ok);
+        Assert.Contains(second.Results, r => r.Id == "file:~/x.md" && r.Status == TargetStatus.Updated);
+        Assert.Equal("v2", box.ReadHome("x.md"));
+    }
 }

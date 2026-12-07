@@ -140,7 +140,10 @@ public static class Planner
 
         // Records kept for targets whose "when" is false still own their paths: a new target there would be deleted
         // or overwritten by them later, so it is refused until the old declaration is gone.
-        var retained = targets.Where(t => !t.Applies && previous.Targets.ContainsKey(t.Id)).Select(t => t.Id).ToList();
+        // An id is retained only if none of its declarations applies here: per-OS declarations of one path share an id.
+        var applying = targets.Where(t => t.Applies).Select(t => t.Id).ToHashSet(paths);
+        var retained = targets.Where(t => !t.Applies && !applying.Contains(t.Id) && previous.Targets.ContainsKey(t.Id))
+            .Select(t => t.Id).Distinct(paths).ToList();
         for (int i = 0; i < targets.Count; i++)
         {
             if (!targets[i].Applies) continue;

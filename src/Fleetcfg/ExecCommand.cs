@@ -14,23 +14,59 @@ internal delegate int WorkloadLauncher(string program, IReadOnlyList<string> arg
 /// </summary>
 internal static class ExecCommand
 {
+    private const int Stopped = 143; // 128 + SIGTERM
+
     public static int Run(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)
     {
-        if (args is not ["--", var program, .. var rest]) { stderr.WriteLine(Cli.Usage); return ExitCodes.Invalid; }
-        var host = services.DetectHost(null);
-        IDictionary<string, string?> environment;
-        using (var held = RunLock.WaitFor(host, TimeSpan.FromSeconds(30)))
+        if (args is not ["--", _, ..]) { stderr.WriteLine(Cli.Usage); return ExitCodes.Invalid; }
+        // R15-2: as PID 1 nothing else would act on a stop during preparation. Once the workload has the process (or
+        // is our child, on Windows), these registrations are gone and the workload owns its signals.
+        using var stop = new CancellationTokenSource();
+        var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
+        var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
+        try { return Run(args, stdout, stderr, services, stop.Token, () => { term.Dispose(); interrupt.Dispose(); }); }
+        finally { term.Dispose(); interrupt.Dispose(); }
+
+        void Stop(PosixSignalContext context)
         {
-            if (held is null)
-            {
-                stderr.WriteLine($"exec: another fleetcfg run holds {RunLock.PathFor(host)}; not starting the command");
-                return ExitCodes.Busy;
-            }
-            int code = RunCycle.PrepareWorkload(host, services, stdout, stderr, out SecretDelivery? delivery);
-            if (delivery is null) return code;
-            environment = Inherited();
-            delivery.SetChildEnvironment(environment);
+            context.Cancel = true;
+            stop.Cancel();
         }
+    }
+
+    /// <summary>
+    /// R14a: the workload starts once the apply attempt is over, whatever its result, with one warning line on stderr
+    /// for anything but ok. Only a stop before handoff keeps it from starting (exit 143). R15-4: all of fleetcfg's own
+    /// output goes to stderr, so the workload's stdout carries only the workload's output.
+    /// </summary>
+    internal static int Run(string[] args, TextWriter stdout, TextWriter stderr, CliServices services, CancellationToken stop,
+        Action? beforeHandoff = null)
+    {
+        if (args is not ["--", var program, .. var rest]) { stderr.WriteLine(Cli.Usage); return ExitCodes.Invalid; }
+        var environment = Inherited();
+        try
+        {
+            var host = services.DetectHost(null);
+            using var held = RunLock.WaitFor(host, TimeSpan.FromSeconds(30));
+            if (held is null)
+                stderr.WriteLine($"fleetcfg: another fleetcfg run holds {RunLock.PathFor(host)}; starting the command anyway");
+            else
+            {
+                RunCycle.PrepareWorkload(host, services, stderr, stop, out SecretDelivery? delivery);
+                delivery?.SetChildEnvironment(environment);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            stderr.WriteLine($"fleetcfg: preparation failed ({e.GetType().Name}: {e.Message}); starting the command anyway");
+        }
+        if (stop.IsCancellationRequested)
+        {
+            stderr.WriteLine("fleetcfg: stopped before the command started");
+            return Stopped;
+        }
+        beforeHandoff?.Invoke();
         stdout.Flush();
         stderr.Flush();
         return services.Launch(program, rest, environment, stderr);

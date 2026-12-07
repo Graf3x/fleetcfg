@@ -12,16 +12,16 @@ internal sealed record CommandResult(int ExitCode, string Stdout, string Stderr 
 /// <summary>Runs one command to completion. Injected so tests replay transcripts instead of starting processes.</summary>
 internal interface ICommandRunner
 {
-    /// <summary>Throws <see cref="ProcessLaunchException"/> if it can't start and <see cref="TimeoutException"/>
-    /// after killing the command's tree at the deadline.</summary>
-    CommandResult Run(string program, IReadOnlyList<string> args, TimeSpan timeout);
+    /// <summary>Throws <see cref="ProcessLaunchException"/> if it can't start, and <see cref="TimeoutException"/> or
+    /// <see cref="OperationCanceledException"/> after killing the command's tree at the deadline or on a stop.</summary>
+    CommandResult Run(string program, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken stop = default);
 }
 
 internal sealed class BoundedCommands : ICommandRunner
 {
     public static readonly BoundedCommands Instance = new();
-    public CommandResult Run(string program, IReadOnlyList<string> args, TimeSpan timeout) =>
-        BoundedProcess.Capture(program, args, timeout);
+    public CommandResult Run(string program, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken stop = default) =>
+        BoundedProcess.Capture(program, args, timeout, stop);
 }
 
 internal static class BoundedProcess
@@ -51,7 +51,7 @@ internal static class BoundedProcess
     /// Runs a tool command with stdin closed and both output streams read from the start. The deadline covers the
     /// whole operation, including a grandchild that keeps the pipes open. At the deadline the tree is killed (R7).
     /// </summary>
-    internal static CommandResult Capture(string executable, IReadOnlyList<string> args, TimeSpan deadline)
+    internal static CommandResult Capture(string executable, IReadOnlyList<string> args, TimeSpan deadline, CancellationToken stop = default)
     {
         var info = new ProcessStartInfo(executable)
         {
@@ -72,10 +72,10 @@ internal static class BoundedProcess
         var stderr = child.StandardError.ReadToEndAsync();
         try
         {
-            Task.WhenAll(child.WaitForExitAsync(), stdout, stderr).WaitAsync(deadline).GetAwaiter().GetResult();
+            Task.WhenAll(child.WaitForExitAsync(), stdout, stderr).WaitAsync(deadline, stop).GetAwaiter().GetResult();
             return new CommandResult(child.ExitCode, stdout.Result, stderr.Result);
         }
-        catch (TimeoutException)
+        catch (Exception ended) when (ended is TimeoutException or OperationCanceledException)
         {
             try { child.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) when (child.HasExited) { }

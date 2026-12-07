@@ -9,7 +9,8 @@ namespace Fleetcfg;
 /// a day; <c>run</c> happens only when <c>check</c> fails, and is confirmed by checking again. A tool that doesn't
 /// resolve, or a check that fails with a usage error, is skipped. Anything else that goes wrong fails that ensure only.
 /// </summary>
-internal sealed partial class EnsureRunner(HostContext host, ICommandRunner commands, TimeProvider clock, IInstallForms? installForms = null)
+internal sealed partial class EnsureRunner(HostContext host, ICommandRunner commands, TimeProvider clock, IInstallForms? installForms = null,
+    CancellationToken stop = default)
 {
     private readonly IInstallForms forms = installForms ?? UnverifiedInstallForms.Instance;
     public const string Kind = "ensure";
@@ -115,7 +116,8 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
     private (CommandResult?, string?) Invoke(string[] argv, ToolResolution tool, TimeSpan timeout)
     {
         string program = argv[0] == "{" + tool.Name + "}" ? tool.Path! : argv[0];
-        try { return (commands.Run(program, argv[1..], timeout), null); }
+        stop.ThrowIfCancellationRequested();
+        try { return (commands.Run(program, argv[1..], timeout, stop), null); }
         catch (ProcessLaunchException ex) { return (null, $"could not start {tool.Name}: {ex.InnerException?.Message}"); }
         catch (TimeoutException) { return (null, $"timed out after {timeout.TotalSeconds:0}s"); }
         catch (IOException ex) { return (null, ex.Message); }

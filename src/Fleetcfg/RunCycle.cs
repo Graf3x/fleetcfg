@@ -122,20 +122,24 @@ internal static class RunCycle
 
     /// <summary>
     /// exec's half of a run: the same snapshot selection, sync and apply, but no release check or download, because a
-    /// container follows its image (A4). Returns the secrets to hand to the workload, or null if it must not start.
+    /// container follows its image (A4). All output goes to <paramref name="output"/> (stderr: R15-4). Returns the
+    /// secrets to hand to the workload, or null if the sync never happened. A stop throws OperationCanceledException.
     /// </summary>
-    internal static int PrepareWorkload(HostContext host, CliServices services, TextWriter stdout, TextWriter stderr, out SecretDelivery? delivery)
+    internal static int PrepareWorkload(HostContext host, CliServices services, TextWriter output, CancellationToken stop, out SecretDelivery? delivery)
     {
         delivery = null;
-        if (Cache(host, services, stderr) is not { } cache) return ExitCodes.Invalid;
+        if (Cache(host, services, output) is not { } cache) return ExitCodes.Invalid;
         var state = StateStore.Load(host);
         var warnings = new List<string>();
         int code;
         try
         {
-            var snapshot = cache.FetchAsync(cache.IsCached(state.Commit) ? state.Commit : state.LastGoodSha).GetAwaiter().GetResult();
+            var snapshot = cache.FetchAsync(cache.IsCached(state.Commit) ? state.Commit : state.LastGoodSha, stop).GetAwaiter().GetResult();
+            stop.ThrowIfCancellationRequested();
             state.AttemptedSha = snapshot.Rejection?.RejectedSha ?? snapshot.Sha;
-            code = ApplySnapshot(host, ref state, snapshot, stdout, services, out var applied);
+            code = ApplySnapshot(host, ref state, snapshot, output, services, out var applied, stop);
+            stop.ThrowIfCancellationRequested();
+            if (applied is not null) services.Broker.Report(host, applied.Plan, state, snapshot, stop).GetAwaiter().GetResult();
             if (snapshot.Rejection is { } rejection)
             {
                 state.RunNote = $"{rejection.Message}; {state.RunNote}";
@@ -147,7 +151,7 @@ internal static class RunCycle
                 state.RunNote = $"{note}; {state.RunNote}";
                 warnings.Add(note);
             }
-            if (code == ExitCodes.Ok && applied is not null)
+            if (applied is not null)
             {
                 delivery = applied.Delivery;
                 if (delivery.Problem is { } problem && applied.Plan.SecretNames.Count > 0)
@@ -157,8 +161,14 @@ internal static class RunCycle
         catch (SnapshotException e) { state.AttemptedSha = e.RejectedSha; state.RunNote = e.Message; code = FetchFailed; }
         catch (ManifestException e) { state.RunNote = e.Message; code = ExitCodes.Invalid; }
         StateStore.Save(host, state);
-        foreach (string warning in warnings) stderr.WriteLine($"fleetcfg: {warning}");
-        if (delivery is null) stderr.WriteLine($"exec: not starting the command (exit {code}): {state.RunNote}");
+        stop.ThrowIfCancellationRequested();
+        foreach (string warning in warnings) output.WriteLine($"fleetcfg: {warning}");
+        if (code != ExitCodes.Ok)
+        {
+            // One line, even when the note lists several manifest errors.
+            string note = string.Join(" ", (state.RunNote ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            output.WriteLine($"fleetcfg: exit {code}: {note}; starting the command anyway");
+        }
         return code;
     }
 
@@ -186,18 +196,19 @@ internal static class RunCycle
 
     private sealed record Applied(Plan Plan, SecretDelivery Delivery);
 
-    private static int ApplySnapshot(HostContext host, ref State state, Snapshot snapshot, TextWriter stdout, CliServices services, out Applied? applied)
+    private static int ApplySnapshot(HostContext host, ref State state, Snapshot snapshot, TextWriter stdout, CliServices services,
+        out Applied? applied, CancellationToken stop = default)
     {
         applied = null;
         var engine = new Engine(host, services.Clock, services.Probe);
         try
         {
             var plan = engine.Plan(snapshot.Directory, state);
-            var delivery = services.Broker.Sync(host, plan, state, snapshot).GetAwaiter().GetResult();
+            var delivery = services.Broker.Sync(host, plan, state, snapshot, stop).GetAwaiter().GetResult();
             applied = new Applied(plan, delivery);
             var report = engine.Apply(plan, state, dryRun: false, commit: snapshot.Sha);
             state = StateStore.Load(host);
-            var ensured = new EnsureRunner(host, services.Commands, services.Clock).Run(plan, state, snapshot.Sha);
+            var ensured = new EnsureRunner(host, services.Commands, services.Clock, stop: stop).Run(plan, state, snapshot.Sha);
             state.Results.AddRange(ensured);
             report = report with { Results = [.. report.Results, .. ensured] };
             if (report.Ok && snapshot.Sha != state.LastGoodSha)

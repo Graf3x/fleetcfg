@@ -8,7 +8,7 @@ internal sealed class FakeCommands : ICommandRunner
     public readonly List<string[]> Calls = [];
     public Func<string[], CommandResult> Reply = _ => new(0, "");
 
-    public CommandResult Run(string program, IReadOnlyList<string> args, TimeSpan timeout)
+    public CommandResult Run(string program, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken stop = default)
     {
         string[] argv = [program, .. args];
         Calls.Add(argv);

@@ -62,7 +62,7 @@ public class HubClientTests
         var state = new State { Commit = "previous", Results = [new TargetResult("file:~/a", TargetStatus.Refused, "canary-diagnostic")] };
         var plan = new Engine(box.Host(), TimeProvider.System, new FakeProbe()).Plan(box.Repo, state);
         var snap = new Snapshot("abc", box.Repo, Stale: true);
-        var delivery = await hub.Sync(box.Host(), plan, state, snap);
+        var delivery = await hub.Sync(box.Host(), plan, state, snap, TestContext.Current.CancellationToken);
         var request = Assert.Single(handler.Requests);
         Assert.Equal("http://hub.test/v1/sync", request.Endpoint.AbsoluteUri);
         Assert.DoesNotContain("canary-diagnostic", request.Body);
@@ -80,7 +80,7 @@ public class HubClientTests
         foreach (string invalid in new[] { "{}", "{", """{"secrets":{"EXTRA":"bad"}}""", """{"secrets":{"CANARY":null}}""" })
         {
             handler.Reply = invalid;
-            delivery = await hub.Sync(box.Host(), plan, state, snap);
+            delivery = await hub.Sync(box.Host(), plan, state, snap, TestContext.Current.CancellationToken);
             Assert.Null(delivery.Values);
             child.Environment["CANARY"] = "stale";
             delivery.SetChildEnvironment(child.Environment);

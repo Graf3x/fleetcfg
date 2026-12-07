@@ -1,0 +1,8 @@
+[Unit]
+Description=Apply fleet configuration
+[Service]
+Type=oneshot
+ExecStart="%h/.fleetcfg/bin/fleetcfg" run
+TimeoutStartSec=15min
+TimeoutStopSec=10s
+KillMode=control-group

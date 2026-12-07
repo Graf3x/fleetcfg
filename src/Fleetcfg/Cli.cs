@@ -40,6 +40,8 @@ public static class Cli
         ["apply"] = Apply,
         ["run"] = RunCycle.Run,
         ["status"] = RunCycle.Status,
+        ["install"] = (args, o, e, s) => Schedule.Configure(true, args, o, e, s),
+        ["uninstall"] = (args, o, e, s) => Schedule.Configure(false, args, o, e, s),
     };
 
     public static int Run(string[] args, TextWriter stdout, TextWriter stderr, CliServices? services = null)
@@ -74,7 +76,7 @@ public static class Cli
     public const string Usage = """
         usage:
           fleetcfg --version
-          fleetcfg run | status
+          fleetcfg run | status | install | uninstall
           fleetcfg apply --from-dir <repo> [--home <dir>] [--dry-run]
         """;
 

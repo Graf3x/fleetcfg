@@ -4,10 +4,12 @@
     <AssemblyName>fleetcfg</AssemblyName>
     <RootNamespace>Fleetcfg</RootNamespace>
     <PublishAot>true</PublishAot>
+    <ApplicationManifest Condition="'$(OS)' == 'Windows_NT'">app.manifest</ApplicationManifest>
     <IsAotCompatible>true</IsAotCompatible>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Fleetcfg.Tests" />
+    <EmbeddedResource Include="../../install/fleetcfg-task.xml;../../install/fleetcfg.service;../../install/fleetcfg.timer" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

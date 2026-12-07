@@ -47,8 +47,19 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
         var results = new List<TargetResult>();
         var pending = new List<string>();
 
-        // Removals first: when a destination changes kind (file -> merge), the old owner lets go before the new one writes.
+        // A removed file or merge whose destination a new file or merge target takes over is a handover: the old record
+        // is released only once the new target has been written, so a refused replacement deletes nothing.
+        var handovers = new Dictionary<string, Removal>(StringComparer.Ordinal);
         foreach (Removal rm in plan.Removals)
+        {
+            TargetPlan? heir = rm.Kind is TargetIds.File or TargetIds.Merge
+                ? plan.Targets.FirstOrDefault(t => t.Applies && DestOf(t) is { } d && host.PathComparer.Equals(d, rm.Dest))
+                : null;
+            if (heir is not null) handovers[heir.Id] = rm;
+        }
+
+        // Other removals first: a skill folder that is gone lets go before anything else is written.
+        foreach (Removal rm in plan.Removals.Where(rm => !handovers.ContainsValue(rm)))
         {
             TargetResult r = Guard(rm.Id, () => rm.Kind switch
             {
@@ -64,11 +75,12 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
 
         foreach (TargetPlan t in plan.Targets)
         {
+            handovers.TryGetValue(t.Id, out Removal? old);
             TargetResult r = t.Applies
                 ? Guard(t.Id, () => t switch
                 {
                     FileTarget f => FileApplier.Apply(f, ctx),
-                    MergeTarget mg => MergeApplier.Apply(mg, ctx),
+                    MergeTarget mg => MergeApplier.Apply(mg, ctx, replacesOwnedFile: old?.Kind == TargetIds.File),
                     SkillTarget s => SkillApplier.Apply(s, ctx),
                     _ => throw new InvalidOperationException($"unknown target type {t.GetType().Name}"),
                 })
@@ -77,6 +89,14 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
             if (t is MergeTarget { Validate: T3SettingsValidator.Name }
                 && r.Status is TargetStatus.Created or TargetStatus.Updated)
                 AddPending(pending, T3RestartPending);
+            if (old is not null)
+            {
+                bool replaced = r.Status is not (TargetStatus.Refused or TargetStatus.Failed);
+                if (replaced) ctx.Disown(old.Id);
+                results.Add(replaced
+                    ? new TargetResult(old.Id, TargetStatus.Removed, $"replaced by {t.Id}")
+                    : new TargetResult(old.Id, TargetStatus.Skipped, $"kept: {t.Id} was not applied"));
+            }
         }
 
 
@@ -85,6 +105,13 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
         if (!dryRun) StateStore.Save(host, next);
         return new ApplyReport(dryRun, results, pending, plan.SecretNames);
     }
+
+    private static string? DestOf(TargetPlan t) => t switch
+    {
+        FileTarget f => f.Dest,
+        MergeTarget m => m.Dest,
+        _ => null,
+    };
 
     private static void AddPending(List<string> pending, string note)
     {

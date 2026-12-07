@@ -9,10 +9,16 @@ public static class MergeApplier
     /// <summary>Message of a removal that changed the file (the engine turns it into "t3: restart pending" for T3).</summary>
     public const string KeysRemoved = "managed keys removed";
 
-    public static TargetResult Apply(MergeTarget t, ApplyContext c)
+    /// <param name="replacesOwnedFile">
+    /// The destination is a whole file fleetcfg owned until now: build the result from an empty object instead of its
+    /// current content, and replace it in one write.
+    /// </param>
+    public static TargetResult Apply(MergeTarget t, ApplyContext c, bool replacesOwnedFile = false)
     {
         c.Next.Targets.TryGetValue(t.Id, out TargetState? recorded);
-        if (!TryReadTarget(t.Dest, out JsonObject root, out string? text, out string? error))
+        JsonObject root = new();
+        string? text = null;
+        if (!replacesOwnedFile && !TryReadTarget(t.Dest, out root, out text, out string? error))
             return new TargetResult(t.Id, TargetStatus.Refused, error);
 
         JsonNode before = root.DeepClone();
@@ -39,11 +45,11 @@ public static class MergeApplier
             return new TargetResult(t.Id, TargetStatus.Unchanged);
         }
 
-        bool exists = text is not null;
+        bool exists = text is not null || (replacesOwnedFile && File.Exists(t.Dest));
         var touched = current.Concat(pruned).Select(JsonMerge.TopKey).ToHashSet(StringComparer.Ordinal);
         byte[] bytes = JsonMerge.Serialize(root, text, touched);
         JsonMerge.ParseObject(Encoding.UTF8.GetString(bytes), t.Dest); // the candidate must parse before it replaces anything
-        string? note = exists && recorded is null ? c.TakeOver(t.Dest) : null;
+        string? note = exists && recorded is null && !replacesOwnedFile ? c.TakeOver(t.Dest) : null;
         if (!c.DryRun) AtomicFile.Write(t.Dest, bytes);
         c.Own(t.Id, record);
         return new TargetResult(t.Id, exists ? TargetStatus.Updated : TargetStatus.Created, note);

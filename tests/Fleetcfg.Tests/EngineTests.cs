@@ -169,4 +169,25 @@ public class EngineTests
         Assert.DoesNotContain(report.Results, r => r.Status == TargetStatus.Removed);
         Assert.Equal(["file:~/a.md"], StateStore.Load(windows).Targets.Keys);
     }
+
+    [Fact]
+    public void A_refused_replacement_keeps_the_old_file_and_its_owner_and_dry_run_agrees()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("settings.json", """{ "theme": "dark" }""");
+        box.RepoFile("fleetcfg.jsonc", """{ "agent": {}, "files": [ { "src": "settings.json", "dest": "~/.t3/userdata/settings.json" } ] }""");
+        MakeEngine(box).Apply(box.Repo, dryRun: false);
+        byte[] before = box.ReadHomeBytes(".t3/userdata/settings.json");
+        box.RepoFile("t3.json", """{ "mcpServers": { "Bad Name": { "transport": { "type": "stdio", "command": "x" } } } }""");
+        box.RepoFile("fleetcfg.jsonc", """{ "agent": {}, "merges": [ { "file": "~/.t3/userdata/settings.json", "fragment": "t3.json", "validate": "t3-settings" } ] }""");
+
+        ApplyReport dry = MakeEngine(box).Apply(box.Repo, dryRun: true);
+        ApplyReport real = MakeEngine(box).Apply(box.Repo, dryRun: false);
+
+        Assert.Equal(dry.Results.Select(r => (r.Id, r.Status)), real.Results.Select(r => (r.Id, r.Status)));
+        Assert.Equal(TargetStatus.Refused, real.Results.Single(r => r.Id.StartsWith("merge:")).Status);
+        Assert.DoesNotContain(real.Results, r => r.Status == TargetStatus.Removed);
+        Assert.Equal(before, box.ReadHomeBytes(".t3/userdata/settings.json"));
+        Assert.Equal(["file:~/.t3/userdata/settings.json"], StateStore.Load(box.Host()).Targets.Keys);
+    }
 }

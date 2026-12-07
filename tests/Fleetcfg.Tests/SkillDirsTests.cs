@@ -54,7 +54,7 @@ public class SkillDirsTests
     }
 
     [Fact]
-    public void Backups_copy_files_and_folders_under_a_timestamped_root()
+    public void Backups_copy_files_and_move_folders_under_a_timestamped_root()
     {
         using var box = new Sandbox();
         string file = box.HomeFile(".codex/AGENTS.md", "mine");

@@ -91,4 +91,33 @@ public class SkillApplierTests
         Assert.False(Directory.Exists(Target(box).Dest));
         Assert.DoesNotContain("skill:~/.claude/skills/alpha", ctx.Next.Targets.Keys);
     }
+
+    [Fact]
+    public void Takeover_moves_the_old_folder_into_the_backup_with_links_and_empty_folders()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("skills/alpha/SKILL.md", "repo");
+        string outside = Path.GetDirectoryName(box.HomeFile("elsewhere/keep.md", "keep"))!;
+        box.HomeFile(".claude/skills/alpha/SKILL.md", "hand installed");
+        Directory.CreateDirectory(box.HomePath(".claude/skills/alpha/empty"));
+        try
+        {
+            Directory.CreateSymbolicLink(box.HomePath(".claude/skills/alpha/linked"), outside);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            Assert.Skip("creating symbolic links needs Developer Mode or admin on Windows");
+        }
+        var ctx = Ctx(box);
+
+        SkillApplier.Apply(Target(box), ctx);
+
+        string backup = Path.Combine(ctx.Backups.Root, ".claude", "skills", "alpha");
+        Assert.Equal("hand installed", File.ReadAllText(Path.Combine(backup, "SKILL.md")));
+        Assert.True(Directory.Exists(Path.Combine(backup, "empty")));
+        Assert.NotNull(new DirectoryInfo(Path.Combine(backup, "linked")).LinkTarget);
+        Assert.Equal("repo", box.ReadHome(".claude/skills/alpha/SKILL.md"));
+        Assert.False(Path.Exists(box.HomePath(".claude/skills/alpha/empty")));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(outside, "keep.md")));
+    }
 }

@@ -158,19 +158,18 @@ public sealed class Backups(HostContext host, DateTimeOffset now)
     public string Root { get; } = Path.Combine(
         host.StateDir, "backups", now.UtcDateTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
 
-    /// <summary>Copies a file or folder under home into the backup folder and returns where it went.</summary>
+    /// <summary>
+    /// Backs up a file or folder under home and returns where it went. A file is copied (a merge still edits it in
+    /// place). A folder is moved intact, links and empty folders included, because the caller replaces it anyway.
+    /// </summary>
     public string Save(string absPath)
     {
         string dest = Path.Combine(Root, Path.GetRelativePath(host.Home, absPath));
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         if (File.Exists(absPath))
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.Copy(absPath, dest, overwrite: true);
-        }
         else if (Directory.Exists(absPath))
-        {
-            SkillDirs.CopyTree(absPath, dest);
-        }
+            Directory.Move(absPath, dest);
         return dest;
     }
 }

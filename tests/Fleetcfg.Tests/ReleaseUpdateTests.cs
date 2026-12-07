@@ -101,6 +101,43 @@ public class ReleaseUpdateTests
         Assert.NotNull(await updater.Prepare(box.Host(), snap, state, "1.0.0"));
     }
 
+    private sealed class InterruptedDownload : MemoryStream
+    {
+        public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken ct)
+        {
+            await destination.WriteAsync(new byte[] { 1, 2, 3 }, ct);
+            throw new IOException("fixture connection dropped");
+        }
+    }
+
+    private sealed class BrokenRelease : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            HttpContent content = request.RequestUri!.AbsolutePath.EndsWith("/SHA256SUMS", StringComparison.Ordinal)
+                ? new StringContent($"{new string('0', 64)}  {Asset}\n")
+                : new StreamContent(new InterruptedDownload());
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    [Fact]
+    public async Task DroppedDownloadReturnsRetryableUpdateErrorAndRemovesPartialAsset()
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge();
+        using var http = new HttpClient(new BrokenRelease());
+        var updater = new ReleaseUpdate(http, forge.Releases);
+        var state = new State();
+        var snap = new Snapshot(forge.Sha, box.Repo);
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{"version":"1.2.3"}}""");
+        var error = await Assert.ThrowsAsync<ReleaseException>(() => updater.Prepare(box.Host(), snap, state, "1.0.0"));
+        Assert.Contains("1.2.3", error.Message);
+        Assert.Contains("retry", error.Message);
+        Assert.Null(state.FailedPin);
+        Assert.Empty(Directory.GetFiles(box.HomePath(".fleetcfg/bin")));
+    }
+
     [Fact]
     public void SelftestValidatesWithoutChangingTargetsOrCreatingState()
     {

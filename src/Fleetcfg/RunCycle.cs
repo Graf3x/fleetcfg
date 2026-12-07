@@ -52,6 +52,7 @@ internal static class RunCycle
         }
         var cache = new SnapshotCache(Http, repo, Path.Combine(host.StateDir, "repo"));
         state.AttemptedSha = null;
+        string? updateError = null;
         int code;
         try
         {
@@ -60,7 +61,6 @@ internal static class RunCycle
             state.AttemptedSha = snapshot.Rejection?.RejectedSha ?? snapshot.Sha;
             var update = new ReleaseUpdate(Http, services.ReleaseBase);
             int? trialResult = null;
-            string? updateError = null;
             try
             {
                 var staged = update.Prepare(host, snapshot, state, BuildInfo.Version).GetAwaiter().GetResult();
@@ -95,6 +95,7 @@ internal static class RunCycle
         StateStore.Save(host, state);
         string summary = $"{services.Clock.GetUtcNow():O} run exit={code} attempted={state.AttemptedSha ?? "-"} applied={state.Commit ?? "-"}";
         (code == 0 ? stdout : stderr).WriteLine($"{summary} {state.RunNote}");
+        if (updateError is not null) summary += " " + updateError;
         string log = Path.Combine(host.StateDir, "log.txt");
         if (File.Exists(log) && new FileInfo(log).Length + summary.Length + 2 > 1024 * 1024)
             File.Move(log, log + ".1", overwrite: true);

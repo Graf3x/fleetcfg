@@ -31,6 +31,35 @@ internal sealed partial class ReleaseUpdate(HttpClient http, Uri origin)
         bool ready = false;
         try
         {
+            await DownloadVerified(release, asset, staged, state, pin);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(staged, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            int code = BoundedProcess.Run(staged, ["selftest", "--from-dir", snapshot.Directory], PreflightLimit);
+            if (ExitCodes.IsBinaryFailure(code)) throw Reject(state, pin, $"candidate selftest exited {code}");
+            if (code != ExitCodes.Ok) throw new ReleaseException($"release {pin} selftest exited {code}; retry next run");
+            ready = true;
+            return new StagedRelease(pin, staged);
+        }
+        catch (ProcessLaunchException)
+        {
+            throw new ReleaseException($"release {pin} selftest could not start; retry next run");
+        }
+        finally
+        {
+            if (!ready)
+            {
+                // Keep the original update result if a scanner still holds the partial file.
+                try { File.Delete(staged); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    private async Task DownloadVerified(Uri release, string asset, string staged, State state, string pin)
+    {
+        try
+        {
             using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             string sums = await http.GetStringAsync(new Uri(release, "SHA256SUMS"), limit.Token);
             var matches = sums.Split('\n').Select(line => line.TrimEnd('\r'))
@@ -50,25 +79,10 @@ internal sealed partial class ReleaseUpdate(HttpClient http, Uri origin)
                 if (!digest.Equals(matches[0][..64], StringComparison.OrdinalIgnoreCase))
                     throw Reject(state, pin, "asset checksum mismatch");
             }
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(staged, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-            int code = BoundedProcess.Run(staged, ["selftest", "--from-dir", snapshot.Directory], PreflightLimit);
-            if (ExitCodes.IsBinaryFailure(code)) throw Reject(state, pin, $"candidate selftest exited {code}");
-            if (code != ExitCodes.Ok) throw new ReleaseException($"release {pin} selftest exited {code}; retry next run");
-            ready = true;
-            return new StagedRelease(pin, staged);
         }
-        catch (ProcessLaunchException)
-        {
-            throw new ReleaseException($"release {pin} selftest could not start; retry next run");
-        }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or HttpIOException)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
         {
             throw new ReleaseException($"release {pin} unavailable; retry next run");
-        }
-        finally
-        {
-            if (!ready) File.Delete(staged);
         }
     }
 

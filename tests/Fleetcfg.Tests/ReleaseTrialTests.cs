@@ -83,6 +83,9 @@ public class ReleaseTrialTests
             Assert.Equal(schema == 1 ? "desired" : "drift", box.ReadHome("note"));
             Assert.Equal(schema == 1 ? forge.Sha : null, state.Commit);
             if (schema != 1) Assert.Contains("needs-upgrade", state.RunNote);
+            string log = box.ReadHome(".fleetcfg/log.txt");
+            Assert.Contains("exit=7", log);
+            Assert.Contains(Pin, log);
         }
     }
 

@@ -1,0 +1,10 @@
+services:
+  echo:
+    image: python:3.12.8-slim-bookworm
+    command: ["python", "-u", "/app/echo.py"]
+    environment:
+      FCFG_CANARY: ${FCFG_CANARY}
+    ports:
+      - "20900:8080"
+    volumes:
+      - ./echo.py:/app/echo.py:ro

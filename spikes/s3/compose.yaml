@@ -1,0 +1,8 @@
+services:
+  probe:
+    image: python:3.12.8-slim-bookworm
+    command: ["python", "-u", "/check.py"]
+    environment:
+      FCFG_STAY: "1"
+    volumes:
+      - ./check.py:/check.py:ro

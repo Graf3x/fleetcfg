@@ -1,0 +1,8 @@
+name: fcfg-echo
+host: mini
+keys: [FCFG_CANARY]
+ports: [20900]
+web: 20900
+health:
+  http: http://127.0.0.1:20900/health
+  expectJson: { status: ok }

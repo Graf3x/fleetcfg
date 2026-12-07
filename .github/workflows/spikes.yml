@@ -1,0 +1,101 @@
+name: spikes
+
+# Builds the throwaway M0 spike programs and publishes them as the prerelease "spike-m0".
+# A prerelease never becomes "latest", so the real install URLs are unaffected.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Put vswhere on PATH (the AOT linker step needs it)
+        shell: pwsh
+        run: Add-Content $env:GITHUB_PATH "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+      - name: Publish the sleeper variants and the probe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $variants = @(
+            @('sleeper-console',   @()),
+            @('sleeper-detached',  @('-p:Detached=true')),
+            @('sleeper-winexe',    @('-p:OutputType=WinExe')),
+            @('sleeper-console-b', @('-p:SpikeTag=B'))
+          )
+          foreach ($v in $variants) {
+            $props = @("-p:AssemblyName=$($v[0])") + $v[1]
+            dotnet publish spikes/sleeper -c Release -r win-x64 -o "out/$($v[0])" @props
+            if ($LASTEXITCODE -ne 0) { throw "publish failed: $($v[0])" }
+            Copy-Item "out/$($v[0])/$($v[0]).exe" dist/
+          }
+          dotnet publish spikes/probe -c Release -r win-x64 -o out/probe
+          if ($LASTEXITCODE -ne 0) { throw "publish failed: probe" }
+          Copy-Item out/probe/fcfg-probe.exe dist/fcfg-probe-win-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spike-windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    container: debian:12
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git clang zlib1g-dev libicu72 libssl3
+      - uses: actions/checkout@v4
+      - name: Install the .NET SDK
+        run: |
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet
+          echo "/usr/share/dotnet" >> "$GITHUB_PATH"
+      - name: Publish the probe
+        run: |
+          dotnet publish spikes/probe -c Release -r linux-x64 -o out/probe
+          mkdir -p dist
+          cp out/probe/fcfg-probe dist/fcfg-probe-linux-x64
+          ldd --version | head -1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spike-linux
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Add the scripts and the checksum file
+        run: |
+          cp spikes/s2/s2-windows.ps1 spikes/s3/s3-s4-windows.ps1 spikes/s3/check.py \
+             spikes/s5/s5-t3.ps1 spikes/s5/s5-plugins.ps1 dist/
+          cd dist
+          sha256sum * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete spike-m0 --yes --cleanup-tag || true
+          gh release create spike-m0 dist/* --prerelease --target "$GITHUB_SHA" \
+            --title "M0 spike assets (throwaway)" \
+            --notes "Throwaway programs and scripts for the M0 spikes. Not a fleetcfg release."

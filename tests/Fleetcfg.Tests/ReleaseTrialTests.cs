@@ -61,6 +61,31 @@ public class ReleaseTrialTests
         }
     }
 
+    [Theory]
+    [InlineData("bad-release", 1)]
+    [InlineData("release-unreachable", 1)]
+    [InlineData("release-unreachable", 99)]
+    public void RejectedPinStillAppliesSupportedConfigWithCurrentBinary(string fault, int schema)
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge();
+        if (fault == "bad-release") ReleaseUpdateTests.ServeRelease(forge, Pin);
+        string manifest = $$"""{"agent":{"schema":{{schema}},"version":"1.2.3"},"files":[{"src":"source","dest":"~/note"}]}""";
+        forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", manifest), ("s/source", "desired"), ("s/fixture-selftest", "70"));
+        var services = Services(box, forge, TimeSpan.FromSeconds(10));
+        int Run() => Cli.Run(["run"], TextWriter.Null, TextWriter.Null, services);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            box.HomeFile("note", "drift");
+            Assert.Equal(7, Run());
+            var state = StateStore.Load(box.Host());
+            Assert.Contains(Pin, state.RunNote);
+            Assert.Equal(schema == 1 ? "desired" : "drift", box.ReadHome("note"));
+            Assert.Equal(schema == 1 ? forge.Sha : null, state.Commit);
+            if (schema != 1) Assert.Contains("needs-upgrade", state.RunNote);
+        }
+    }
+
     [Fact]
     public void HostTargetErrorsBelongToTrialAfterSuccessfulPreflight()
     {

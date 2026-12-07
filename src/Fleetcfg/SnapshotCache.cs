@@ -100,12 +100,31 @@ internal sealed class SnapshotCache(HttpClient http, Uri repository, string root
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 using var file = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 if (entry.DataStream is not null) await entry.DataStream.CopyToAsync(file, ct);
+                file.Flush(flushToDisk: true);
                 if (!OperatingSystem.IsWindows() && entry.Mode.HasFlag(UnixFileMode.UserExecute))
                     File.SetUnixFileMode(dest, File.GetUnixFileMode(dest) | UnixFileMode.UserExecute);
             }
         }
         if (!File.Exists(Path.Combine(stage, ManifestLoader.FileName)))
             throw new InvalidDataException("Archive lacks " + ManifestLoader.FileName);
+    }
+
+    // Called under the run lock, including on offline runs that never obtain a snapshot.
+    internal static void PruneAbandonedWork(HostContext host, DateTimeOffset now)
+    {
+        DateTime cutoff = now.UtcDateTime.AddHours(-1);
+        foreach (var (folder, pattern) in new[] { ("repo", ".stage-*"), ("bin", ".install-*") })
+        {
+            var root = new DirectoryInfo(Path.Combine(host.StateDir, folder));
+            if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+            foreach (var dir in root.EnumerateDirectories(pattern))
+            {
+                if (dir.LastWriteTimeUtc >= cutoff || dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                try { dir.Delete(recursive: true); }
+                catch (IOException) { } // Retry a busy scratch directory on a later run.
+                catch (UnauthorizedAccessException) { }
+            }
+        }
     }
 
     internal static void Prune(string root, string current, string? previous)

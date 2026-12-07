@@ -132,6 +132,33 @@ public class RunCycleTests
     }
 
     [Fact]
+    public void ColdOfflineRunPrunesOnlyExpiredWorkDirectories()
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge { Offline = true };
+        var clock = new FixedClock(new DateTimeOffset(2026, 2, 1, 12, 0, 0, TimeSpan.Zero));
+        var services = new CliServices(_ => box.Host(), clock, new FakeProbe()) { Repository = forge.Repo };
+        void Work(string relative, int minutes)
+        {
+            var path = box.HomePath(".fleetcfg/" + relative);
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "partial"), "scratch");
+            Directory.SetLastWriteTimeUtc(path, clock.Now.AddMinutes(-minutes).UtcDateTime);
+        }
+        Work("repo/.stage-expired", 61);
+        Work("bin/.install-expired", 61);
+        Work("repo/.stage-recent", 60);
+        Work("bin/.install-recent", 1);
+        Work("repo/other", 90);
+        Work("bin/.stage-other", 90);
+        Assert.Equal(6, Cli.Run(["run"], TextWriter.Null, TextWriter.Null, services));
+        Assert.False(Directory.Exists(box.HomePath(".fleetcfg/repo/.stage-expired")));
+        Assert.False(Directory.Exists(box.HomePath(".fleetcfg/bin/.install-expired")));
+        foreach (string keep in new[] { "repo/.stage-recent", "bin/.install-recent", "repo/other", "bin/.stage-other" })
+            Assert.Equal("scratch", box.ReadHome(".fleetcfg/" + keep + "/partial"));
+    }
+
+    [Fact]
     public void ColdOfflineRunReportsFailureAndRotatesLog()
     {
         using var box = new Sandbox();

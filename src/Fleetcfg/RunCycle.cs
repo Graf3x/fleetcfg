@@ -42,6 +42,7 @@ internal static class RunCycle
 
     private static int Scheduled(HostContext host, State state, TextWriter stdout, TextWriter stderr, CliServices services)
     {
+        SnapshotCache.PruneAbandonedWork(host, services.Clock.GetUtcNow());
         var repo = services.Repository;
         if (repo is null && (!Uri.TryCreate(Environment.GetEnvironmentVariable("FCFG_REPO") ?? SnapshotCache.DefaultRepository,
                 UriKind.Absolute, out repo) || repo.Scheme is not ("https" or "http")))

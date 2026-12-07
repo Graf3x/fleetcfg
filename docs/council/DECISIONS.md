@@ -45,3 +45,19 @@ Each ruling resolves an issue raised in `plan-m1.md` ("Design issues") or `plan-
 | R5 | F5 fallback and updater-relaunched T3 (fable issue 9) | Accepted as a limitation. On desktop-mode hosts the pending note says "quit and start T3 Code from the Start menu". S5 records whether an updater relaunch keeps the old environment. |
 | R6 | astra's M1 review was written against the pre-edit version | Opus checks each finding against the current file. Fix the ones that still apply, and mark the rest "already fixed" with a reason. |
 | R7 | Task Scheduler's time limit doesn't kill child processes (S2 measured this on navistudio) | Option (a): the design no longer claims a tree kill. Every child the agent starts has its own timeout, enforced with `Process.Kill(entireProcessTree: true)`. A child outlives its run only if the agent itself hangs mid-command. A kill-on-close Job Object is deferred until stray processes are actually seen. |
+
+## Rulings on astra's M1 code review (`d05806e`)
+
+| # | Finding | Ruling |
+|---|---|---|
+| R8 | 1. A refused replacement deletes the working file | Fix. Validate the new target first; delete the old one and move ownership only once the new one is ready. Dry-run and apply must report the same result. |
+| R8 | 2. A skipped file and an active merge own the same path | Fix. The collision check also covers ownership records kept under O1. A new owner of a retained path is `refused`, so nothing is deleted. |
+| R8 | 3. A file inside a managed skill folder | Fix. The planner refuses targets whose destination is an ancestor or descendant of another target's or a retained record's destination. |
+| R8 | 4. Containment is checked on paths, not after following links | Deferred. Single user, and fleetcfg only removes what it created itself. Revisit if a junctioned config folder is ever reported. |
+| R8 | 5. A skill backup drops links and empty folders | Fix. On takeover, move the existing folder into the backup intact with `Directory.Move` instead of copying it. |
+| R8 | 6. An atomic write can loosen file permissions | Fix on Linux and macOS only: the temp file gets the target's `UnixFileMode` (`0600` for a new file that may hold secrets). Windows keeps the profile's inherited ACLs. |
+| R8 | 7. Nested hand-written values get reformatted | Change the design, not the code. Only top-level siblings are byte-identical; nested siblings keep their values but may be reformatted. The M1 acceptance wording is updated to match. |
+| R8 | 8. A duplicate property or an empty member name exits 70 | Fix. Both are config errors (exit below 70, never a strike under R3). Validate the fragments before any write so no write happens without a ledger entry. Reject empty member names rather than supporting `/`. |
+| R8 | 9. A malformed `state.json` record crashes the run or picks the wrong removal | Fix, minimally. On load, drop any record that is invalid (bad id or kind, null leaf, unsafe destination) and note it. A dropped record has no authority to prune. |
+| R8 | 10. The T3 validator accepts a non-string arg and interpolated `clientSecret` | Fix. Every arg must be a string, and `oauth.clientSecret` must be exactly one `${NAME}` reference (R1). Headers keep interpolation. |
+| R8 | 11. The tool probe treats a failed launch as success | Deferred to M5, where ensures first use the resolver. |

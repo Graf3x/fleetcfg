@@ -36,17 +36,21 @@ Run the container with the host's resolver, which is Docker's default. `*.int.gr
 - **It never self-updates.** The container follows its image. If the manifest's `agent.version` differs from the binary in the image, `exec` prints a `pin mismatch` note and carries on. It never downloads a release or replaces the binary, even if the binary is writable. To move to a new version, rebuild the image with the new asset.
 - **It doesn't reconcile while the workload runs.** A long-lived workload picks up later pushes when it is restarted.
 
-## When the command doesn't start
+## When something goes wrong
+
+`exec` always starts the command once the apply attempt is over, whatever happened. Problems show up in `fleetcfg status` and on the hub, never as a container that won't start. For anything other than a clean apply, fleetcfg prints one warning line on stderr, for example `fleetcfg: exit 1: target errors; starting the command anyway`. That covers an unreachable repo with no cached snapshot, an invalid manifest, a schema newer than the binary (rebuild the image), and a failed target or ensure.
+
+All of fleetcfg's own output goes to stderr, so the workload's stdout carries only the workload's output.
 
 | Situation | Result |
 |---|---|
 | No `--` or no command | exit 2, usage message |
-| No snapshot cached and the repo can't be reached | exit 6, command not started |
-| Invalid manifest | exit 2, command not started |
-| `agent.schema` newer than the binary | exit 3, command not started (rebuild the image) |
-| A target or ensure failed | exit 1, command not started |
+| SIGTERM or SIGINT before the command starts | preparation is cancelled, exit 143, command not started |
 | Command not found | exit 127 |
 | Command found but can't be executed | exit 126 |
+| Otherwise | the command's own exit status |
+
+Just before handoff, `exec` sends the hub one more status-only report with this start's results, so a one-shot container still shows up. It waits at most 5 seconds and ignores any failure.
 
 If only the hub is down, the config is still applied, `exec` prints one warning without naming any secret, and starts the command without the secrets it asked for. Requested names inherited from the image or from `docker run -e` are removed first, so a stale value never reaches the workload. Other inherited variables are passed through unchanged. Secret values are never put in argv or in logs.
 

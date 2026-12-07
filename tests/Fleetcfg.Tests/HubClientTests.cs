@@ -18,6 +18,38 @@ public class HubClientTests
         }
     }
 
+    private sealed class BrokenResponse(bool unknownCharset) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (!unknownCharset) throw new InvalidOperationException("fixture handler error");
+            var content = new StringContent("""{"secrets":{}}""", Encoding.UTF8, "application/json");
+            content.Headers.ContentType!.CharSet = "unknown-fixture-encoding";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BrokerResponseExceptionsRemainOperationalAndPreserveValues(bool unknownCharset)
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge();
+        using var http = new HttpClient(new BrokenResponse(unknownCharset));
+        forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", """{"agent":{},"hub":"http://hub.test","files":[{"src":"src","dest":"~/target"}]}"""), ("s/src","desired"));
+        box.HomeFile(".t3/service.env", "CANARY=\"existing\"\n");
+        StateStore.Save(box.Host(), new State { OwnedEnvNames = ["CANARY"] });
+        var services = new CliServices(_ => box.Host(), TimeProvider.System, new FakeProbe())
+            { Repository = forge.Repo, Broker = new HubClient(http), LauncherStart = _ => null };
+        Assert.Equal(0, Cli.Run(["run"], TextWriter.Null, TextWriter.Null, services));
+        var state = StateStore.Load(box.Host());
+        Assert.Contains("hub unavailable", state.Pending);
+        Assert.Equal(["CANARY"], state.OwnedEnvNames);
+        Assert.Equal("CANARY=\"existing\"\n", box.ReadHome(".t3/service.env"));
+        Assert.Equal("desired", box.ReadHome("target"));
+    }
+
     [Fact]
     public async Task OnlyActiveValidatedTransportReferencesReachBrokerAndChild()
     {

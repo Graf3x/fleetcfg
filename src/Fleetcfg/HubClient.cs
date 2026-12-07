@@ -28,20 +28,20 @@ internal sealed class HubClient(HttpClient http)
     internal async Task<SecretDelivery> Sync(HostContext host, Plan plan, State state, Snapshot snapshot)
     {
         var names = plan.SecretNames;
-        if (!plan.SecretDeliveryReady) return new(names, null, "invalid T3 settings");
-        string? endpoint = Environment.GetEnvironmentVariable("FCFG_HUB") ?? plan.Manifest.Hub;
-        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var hub) || hub.Scheme is not ("http" or "https"))
-            return new(names, null, "hub unavailable");
-        var pending = state.Pending.Where(SyncFields.IsPending).ToList();
-        if (snapshot.Stale) pending.Add("stale");
-        var results = state.Results.Select(r => new SyncResult(r.Id.Split(':', 2)[0] switch
-        {
-            "file" => "file", "skill" => "skill", "merge" => "merge", _ => "target"
-        }, JsonNamingPolicy.CamelCase.ConvertName(r.Status.ToString()))).ToArray();
-        var body = new SyncRequest(host.Hostname, host.Os, BuildInfo.Version, state.Commit, results,
-            pending.Distinct().ToArray(), names.ToArray(), snapshot.Stale ? null : snapshot.Sha, plan.Manifest.Agent.Version);
         try
         {
+            if (!plan.SecretDeliveryReady) return new(names, null, "invalid T3 settings");
+            string? endpoint = Environment.GetEnvironmentVariable("FCFG_HUB") ?? plan.Manifest.Hub;
+            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var hub) || hub.Scheme is not ("http" or "https"))
+                return new(names, null, "hub unavailable");
+            var pending = state.Pending.Where(SyncFields.IsPending).ToList();
+            if (snapshot.Stale) pending.Add("stale");
+            var results = state.Results.Select(r => new SyncResult(r.Id.Split(':', 2)[0] switch
+            {
+                "file" => "file", "skill" => "skill", "merge" => "merge", _ => "target"
+            }, JsonNamingPolicy.CamelCase.ConvertName(r.Status.ToString()))).ToArray();
+            var body = new SyncRequest(host.Hostname, host.Os, BuildInfo.Version, state.Commit, results,
+                pending.Distinct().ToArray(), names.ToArray(), snapshot.Stale ? null : snapshot.Sha, plan.Manifest.Agent.Version);
             foreach (var name in names) ServiceEnvironment.CheckName(name);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             using var response = await http.PostAsJsonAsync(new Uri(hub, "/v1/sync"), body, SyncJson.Default.SyncRequest, deadline.Token);
@@ -53,7 +53,8 @@ internal sealed class HubClient(HttpClient http)
             return new(names, reply.Secrets, null);
         }
         catch (DeliveryException e) { return new(names, null, e.Message); }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or JsonException)
+        // Treat failures at the broker boundary as an outage, including unsupported response encodings.
+        catch (Exception)
         {
             return new(names, null, "hub unavailable");
         }

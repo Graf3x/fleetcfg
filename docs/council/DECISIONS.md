@@ -123,3 +123,11 @@ All seven R9 fixes were confirmed: each original reproduction now passes, and ea
 | R13f | NIT 5: a zero-length or corrupt `status.json` crash-loops the hub | Promoted, because a power loss on mini makes it realistic. Treat an unreadable file as empty, keep the bad copy as `status.json.bad`, and fsync on save. |
 | R13g | NIT 2: `publish` doesn't depend on `hub-image` | Fix, it's cheap. The release only publishes once the hub image is built and pushed. |
 | — | NITs 3 and 4, and the remaining NIT 5 items | Skip for now. |
+
+## Rulings on the M5 implementation (`fbc977d`)
+
+| # | Item | Ruling |
+|---|---|---|
+| R14a | Deviation 2: `exec` doesn't start the workload when apply exits 1, so a transient plugin-install failure keeps a container from starting | Override it. `exec` always starts the workload once the apply attempt is over, whatever the apply result was, including an unexpected exception. It prints a one-line warning to stderr for any result other than ok. Problems show up in status and on the hub, never as a container that won't start. |
+| R14b | Deviation 3: an unresolved tool is `skipped`, and a resolved tool that can't launch is `failed` (below 70) | Accepted. |
+| R14c | The S5 seam for plugin install and marketplace add | Accepted. The real manifest declares no Codex marketplace ensure until S5 confirms the forms. |

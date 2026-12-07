@@ -9,8 +9,9 @@ namespace Fleetcfg;
 /// a day; <c>run</c> happens only when <c>check</c> fails, and is confirmed by checking again. A tool that doesn't
 /// resolve, or a check that fails with a usage error, is skipped. Anything else that goes wrong fails that ensure only.
 /// </summary>
-internal sealed partial class EnsureRunner(HostContext host, ICommandRunner commands, TimeProvider clock)
+internal sealed partial class EnsureRunner(HostContext host, ICommandRunner commands, TimeProvider clock, IInstallForms? installForms = null)
 {
+    private readonly IInstallForms forms = installForms ?? UnverifiedInstallForms.Instance;
     public const string Kind = "ensure";
     private static readonly TimeSpan Recheck = TimeSpan.FromDays(1);
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(2);
@@ -28,7 +29,13 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
             if (!declared.Add(id)) continue;
             results.Add(when.WhyNot(e.When) is { } why
                 ? new TargetResult(id, TargetStatus.Skipped, why)
-                : One(e, id, plan.Tools, state, sha));
+                : Verified(id, state, sha, () => One(e, id, plan.Tools)));
+        }
+        var lists = new PluginLists(this);
+        foreach (ClaudePlugin plugin in DeclaredPlugins(plan))
+        {
+            string id = PluginKind + plugin.Id;
+            if (declared.Add(id)) results.Add(Verified(id, state, sha, () => Plugin(plugin, id, plan.Tools, lists)));
         }
         foreach (string gone in state.Ensures.Keys.Where(k => !declared.Contains(k)).ToList())
             state.Ensures.Remove(gone);
@@ -42,13 +49,21 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
         return $"{Kind}:{e.Tool}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..12]}";
     }
 
-    private TargetResult One(EnsureSpec e, string id, ToolResolver tools, State state, string sha)
+    /// <summary>Skips an ensure verified at this commit in the last day. Records only a successful verification.</summary>
+    private TargetResult Verified(string id, State state, string sha, Func<TargetResult> check)
     {
         DateTimeOffset now = clock.GetUtcNow();
         if (state.Ensures.TryGetValue(id, out EnsureState? last) && last.Sha == sha && now - last.VerifiedAt < Recheck)
             return new TargetResult(id, TargetStatus.Unchanged);
         state.Ensures.Remove(id);
+        TargetResult result = check();
+        if (result.Status is TargetStatus.Unchanged or TargetStatus.Updated)
+            state.Ensures[id] = new EnsureState { Sha = sha, VerifiedAt = now };
+        return result;
+    }
 
+    private TargetResult One(EnsureSpec e, string id, ToolResolver tools)
+    {
         if (e.Check.Length == 0) return new TargetResult(id, TargetStatus.Failed, "ensure has no check");
         if (!TryTimeout(e.Timeout, out TimeSpan timeout))
             return new TargetResult(id, TargetStatus.Failed, $"timeout is not a duration: {e.Timeout}");
@@ -77,7 +92,6 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
             case Outcome.Error:
                 return new TargetResult(id, TargetStatus.Failed, "check " + error);
         }
-        state.Ensures[id] = new EnsureState { Sha = sha, VerifiedAt = now };
         return new TargetResult(id, status);
     }
 

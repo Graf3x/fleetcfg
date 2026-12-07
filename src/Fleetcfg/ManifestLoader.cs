@@ -139,6 +139,12 @@ public static class ManifestLoader
             }
             NoNulls(e.Check, $"ensures[{i}].check", errors);
             NoNulls(e.Run, $"ensures[{i}].run", errors);
+            if (e.Check.Length == 0 || string.IsNullOrWhiteSpace(e.Check[0]))
+                errors.Add($"ensures[{i}].check must start with a program");
+            if (e.Run.Length > 0 && string.IsNullOrWhiteSpace(e.Run[0]))
+                errors.Add($"ensures[{i}].run must start with a program");
+            if (!EnsureRunner.TryTimeout(e.Timeout, out _))
+                errors.Add($"ensures[{i}].timeout must be a duration from 1s to 1h, such as \"2m\"");
             CheckWhen(e.When, $"ensures[{i}]", errors);
         }
         if (m.Skills is { } skills)

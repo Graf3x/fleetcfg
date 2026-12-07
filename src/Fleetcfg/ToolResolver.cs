@@ -19,6 +19,7 @@ public sealed class ProcessToolProbe : IToolProbe
         {
             var psi = new ProcessStartInfo(path, "--version")
             {
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -26,6 +27,8 @@ public sealed class ProcessToolProbe : IToolProbe
             };
             using Process? p = Process.Start(psi);
             if (p is null) return null;
+            // R15-3: the probe must never read the input that belongs to an exec workload.
+            p.StandardInput.Close();
             Task<string> stdout = p.StandardOutput.ReadToEndAsync();
             Task<string> stderr = p.StandardError.ReadToEndAsync();
             // DECISIONS R7: every child has its own limit and is killed with its whole tree. The second wait covers a

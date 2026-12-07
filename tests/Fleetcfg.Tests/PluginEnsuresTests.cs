@@ -198,4 +198,28 @@ public class PluginEnsuresTests
         Assert.Empty(rig.Commands.Calls);
         Assert.True(new ApplyReport(false, results, [], []).Ok);
     }
+
+    [Fact]
+    public void PluginJsonIgnoresStderr()
+    {
+        using var rig = new Rig();
+        rig.Commands.Reply = _ => new(0, Installed, "Warning: a newer Claude Code is available\n");
+
+        Assert.Equal(TargetStatus.Unchanged, Assert.Single(rig.Run()).Status);
+    }
+
+    [Theory]
+    [InlineData(""" "vendor/market" """)]
+    [InlineData("""{"source":"vendor/market"}""")]
+    public void MalformedMarketplaceEntryIsAConfigError(string entry)
+    {
+        // R15-7: a wrong JSON type in the repo's fragment is a config error below 70, never an internal error.
+        using var rig = new Rig("""{"enabledPlugins":{"plug@market":true},"extraKnownMarketplaces":{"market":""" + entry + "}}");
+
+        var result = Assert.Single(rig.Run());
+
+        Assert.Equal(TargetStatus.Failed, result.Status);
+        Assert.StartsWith("config error: extraKnownMarketplaces.market", result.Message);
+        Assert.Empty(rig.Commands.Calls);
+    }
 }

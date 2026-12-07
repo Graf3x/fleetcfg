@@ -293,4 +293,41 @@ public class EnsureRunnerTests
             foreach (var p in tree) { try { p.Kill(true); } catch (InvalidOperationException) { } p.Dispose(); }
         }
     }
+
+    [Fact]
+    public void StderrDoesNotSatisfyAPresenceCheck()
+    {
+        // R15-5: a warning that names the wanted item on stderr is not a listing.
+        using var rig = new Rig(Marketplace);
+        bool added = false;
+        rig.Commands.Reply = argv => argv[^2] == "add"
+            ? Added(ref added)
+            : new(0, added ? "cursor-plugins\n" : "openai-curated\n", "warning: cursor-plugins is unavailable\n");
+
+        Assert.Equal(TargetStatus.Updated, Assert.Single(rig.Run()).Status);
+        Assert.Contains(rig.Commands.Calls, c => c[^2] == "add");
+    }
+
+    private static CommandResult Added(ref bool added)
+    {
+        added = true;
+        return new(0, "");
+    }
+
+    [Fact]
+    public void ConditionalTwinsRunTheOneThatApplies()
+    {
+        // R15-6: the same command declared once per OS. The one for this host must run, not be hidden by its twin.
+        using var rig = new Rig("""
+            "ensures":[
+              {"tool":"codex","check":["{codex}","plugin","marketplace","list"],"match":"cursor-plugins","when":{"os":["windows"]}},
+              {"tool":"codex","check":["{codex}","plugin","marketplace","list"],"match":"cursor-plugins","when":{"os":["linux"]}}]
+            """);
+        rig.Commands.Reply = _ => new(0, "cursor-plugins\n");
+
+        var result = Assert.Single(rig.Run());
+
+        Assert.Equal(TargetStatus.Unchanged, result.Status);
+        Assert.Single(rig.Commands.Calls);
+    }
 }

@@ -25,8 +25,9 @@ internal sealed class UnverifiedInstallForms : IInstallForms
 }
 // ==================================================================================================================
 
-/// <summary>An enabled plugin from the Claude fragment the repo owns, with its marketplace's declared source.</summary>
-internal sealed record ClaudePlugin(string Id, string Market, string? Source);
+/// <summary>An enabled plugin from the Claude fragment the repo owns, with its marketplace's declared source.
+/// ConfigError is set when the fragment declares that marketplace with the wrong JSON shape.</summary>
+internal sealed record ClaudePlugin(string Id, string Market, string? Source, string? ConfigError = null);
 
 internal sealed partial class EnsureRunner
 {
@@ -44,13 +45,19 @@ internal sealed partial class EnsureRunner
         {
             if (!t.Applies || t.Refusal is not null || !host.PathComparer.Equals(t.Dest, dest)) continue;
             if (t.Fragment["enabledPlugins"] is not JsonObject enabled) continue;
-            var markets = t.Fragment["extraKnownMarketplaces"] as JsonObject;
+            JsonNode? markets = t.Fragment["extraKnownMarketplaces"];
             foreach ((string id, JsonNode? on) in enabled)
             {
                 if (on is not JsonValue v || !v.TryGetValue(out bool yes) || !yes) continue;
                 int at = id.LastIndexOf('@');
                 string market = at > 0 ? id[(at + 1)..] : "";
-                yield return new ClaudePlugin(id, market, market.Length == 0 ? null : SourceOf(markets?[market]));
+                if (markets is not (null or JsonObject))
+                    yield return new ClaudePlugin(id, market, null, "config error: extraKnownMarketplaces must be an object");
+                else if (market.Length > 0 && markets?[market] is { } entry && !(entry is JsonObject o && o["source"] is JsonObject))
+                    yield return new ClaudePlugin(id, market, null,
+                        $"config error: extraKnownMarketplaces.{market} must be an object with a \"source\" object");
+                else
+                    yield return new ClaudePlugin(id, market, market.Length == 0 ? null : SourceOf(markets?[market]));
             }
         }
     }
@@ -129,13 +136,13 @@ internal sealed partial class EnsureRunner
         (CommandResult? r, string? error) = Invoke(["{claude}", "plugin", "list", "--json"], claude, DefaultTimeout);
         if (r is null) return (null, "plugin list " + error);
         if (r.ExitCode != 0)
-            return (null, UsageErrorRx().IsMatch(r.Output)
+            return (null, UsageErrorRx().IsMatch(r.Stderr + r.Stdout)
                 ? $"unsupported by claude {claude.Version?.ToString() ?? "(unknown version)"} at {claude.Path}"
                 : "plugin list " + Diagnostic(r));
         try
         {
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            using var doc = JsonDocument.Parse(r.Output);
+            using var doc = JsonDocument.Parse(r.Stdout);
             CollectIds(doc.RootElement, ids);
             return (ids, null);
         }
@@ -160,6 +167,6 @@ internal sealed partial class EnsureRunner
     {
         (CommandResult? r, string? error) = Invoke(["{claude}", "plugin", "marketplace", "list"], claude, DefaultTimeout);
         if (r is null) return (null, "marketplace list " + error);
-        return r.ExitCode == 0 ? (r.Output, null) : (null, "marketplace list " + Diagnostic(r));
+        return r.ExitCode == 0 ? (r.Stdout, null) : (null, "marketplace list " + Diagnostic(r));
     }
 }

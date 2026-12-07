@@ -86,6 +86,13 @@ public class ManifestLoaderTests
     [InlineData("""{ "agent": {}, "files": null }""", "files")]
     [InlineData("""{ "agent": {}, "files": [ null ] }""", "files[0]")]
     [InlineData("""{ "agent": {}, "files": [ { "src": "a", "dest": "~/a", "when": { "hosts": [ null ] } } ] }""", "hosts")]
+    [InlineData("""{ "agent": {}, "ensures": [ { "tool": "t", "check": [ "", "list" ] } ] }""", "ensures[0].check")]
+    [InlineData("""{ "agent": {}, "ensures": [ { "tool": "t", "check": [] } ] }""", "ensures[0].check")]
+    [InlineData("""{ "agent": {}, "ensures": [ { "tool": "t", "check": [ "{t}" ], "run": [ " ", "add" ] } ] }""", "ensures[0].run")]
+    [InlineData("""{ "agent": {}, "ensures": [ { "tool": "t", "check": [ "{t}" ], "timeout": "1200h" } ] }""", "ensures[0].timeout")]
+    [InlineData("""{ "agent": {}, "ensures": [ { "tool": "t", "check": [ "{t}" ], "timeout": "61m" } ] }""", "ensures[0].timeout")]
+    [InlineData("""{ "agent": {}, "ensures": [ { "tool": "t", "check": [ "{t}" ], "timeout": "0s" } ] }""", "ensures[0].timeout")]
+    [InlineData("""{ "agent": {}, "ensures": [ { "tool": "t", "check": [ "{t}" ], "timeout": "2 min" } ] }""", "ensures[0].timeout")]
     public void Invalid_manifests_say_what_is_wrong(string json, string mentions)
     {
         using var box = new Sandbox();
@@ -100,5 +107,17 @@ public class ManifestLoaderTests
         using var box = new Sandbox();
         var e = Assert.Throws<ManifestException>(() => ManifestLoader.Load(box.Repo));
         Assert.Contains("fleetcfg.jsonc", e.Message);
+    }
+
+    [Theory]
+    [InlineData("1h")]
+    [InlineData("3600s")]
+    [InlineData("60m")]
+    public void Ensure_timeouts_up_to_an_hour_are_valid(string timeout)
+    {
+        using var box = new Sandbox();
+        box.RepoFile("fleetcfg.jsonc", $$"""{ "agent": {}, "ensures": [ { "tool": "t", "check": [ "{t}" ], "timeout": "{{timeout}}" } ] }""");
+
+        Assert.Single(ManifestLoader.Load(box.Repo).Ensures);
     }
 }

@@ -23,11 +23,13 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
         var when = new WhenEvaluator(host, plan.Roles, plan.Tools);
         var results = new List<TargetResult>();
         var declared = new HashSet<string>(StringComparer.Ordinal);
-        foreach (EnsureSpec e in plan.Manifest.Ensures)
+        // `when` first, then deduplicate (as R9a for targets): a twin that doesn't apply must not hide one that does.
+        var ensures = plan.Manifest.Ensures.Select(e => (Spec: e, Id: IdOf(e), WhyNot: when.WhyNot(e.When))).ToList();
+        var applicable = ensures.Where(x => x.WhyNot is null).Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        foreach ((EnsureSpec e, string id, string? why) in ensures)
         {
-            string id = IdOf(e);
-            if (!declared.Add(id)) continue;
-            results.Add(when.WhyNot(e.When) is { } why
+            if ((why is not null && applicable.Contains(id)) || !declared.Add(id)) continue;
+            results.Add(why is not null
                 ? new TargetResult(id, TargetStatus.Skipped, why)
                 : Verified(id, state, sha, () => One(e, id, plan.Tools)));
         }
@@ -35,7 +37,10 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
         foreach (ClaudePlugin plugin in DeclaredPlugins(plan))
         {
             string id = PluginKind + plugin.Id;
-            if (declared.Add(id)) results.Add(Verified(id, state, sha, () => Plugin(plugin, id, plan.Tools, lists)));
+            if (!declared.Add(id)) continue;
+            results.Add(plugin.ConfigError is { } error
+                ? new TargetResult(id, TargetStatus.Failed, error)
+                : Verified(id, state, sha, () => Plugin(plugin, id, plan.Tools, lists)));
         }
         foreach (string gone in state.Ensures.Keys.Where(k => !declared.Contains(k)).ToList())
             state.Ensures.Remove(gone);
@@ -100,8 +105,8 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
         (CommandResult? result, string? error) = Invoke(e.Check, tool, timeout);
         if (result is null) return (Outcome.Error, error);
         if (result.ExitCode == 0)
-            return e.Match is null || result.Output.Contains(e.Match, StringComparison.Ordinal) ? (Outcome.Satisfied, null) : (Outcome.Missing, null);
-        if (UsageErrorRx().IsMatch(result.Output)) return (Outcome.Unsupported, null);
+            return e.Match is null || result.Stdout.Contains(e.Match, StringComparison.Ordinal) ? (Outcome.Satisfied, null) : (Outcome.Missing, null);
+        if (UsageErrorRx().IsMatch(result.Stderr + result.Stdout)) return (Outcome.Unsupported, null);
         // Without a match, a failing check is the declared way of saying "absent". With one, the list itself failed.
         return e.Match is null ? (Outcome.Missing, null) : (Outcome.Error, Diagnostic(result));
     }
@@ -119,13 +124,15 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
     /// <summary>The exit code and the first output line, cut short and with secret-looking words removed.</summary>
     private static string Diagnostic(CommandResult result)
     {
-        string line = result.Output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        string text = result.Stderr.Trim().Length > 0 ? result.Stderr : result.Stdout;
+        string line = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
         line = string.Join(' ', line.Split(' ').Select(w => SecretScan.LooksLikeSecret(w) ? "[redacted]" : w));
         if (line.Length > 160) line = line[..160] + "…";
         return line.Length == 0 ? $"failed (exit {result.ExitCode})" : $"failed (exit {result.ExitCode}): {line}";
     }
 
-    private static bool TryTimeout(string? text, out TimeSpan timeout)
+    /// <summary>"30s", "2m" or "1h": at least one second and at most an hour (R15-11). Null means the 2-minute default.</summary>
+    internal static bool TryTimeout(string? text, out TimeSpan timeout)
     {
         timeout = DefaultTimeout;
         if (text is null) return true;
@@ -133,7 +140,7 @@ internal sealed partial class EnsureRunner(HostContext host, ICommandRunner comm
         if (!m.Success) return false;
         int n = int.Parse(m.Groups[1].Value);
         timeout = m.Groups[2].Value switch { "s" => TimeSpan.FromSeconds(n), "m" => TimeSpan.FromMinutes(n), _ => TimeSpan.FromHours(n) };
-        return n > 0;
+        return n > 0 && timeout <= TimeSpan.FromHours(1);
     }
 
     [GeneratedRegex(@"^([0-9]{1,5})(s|m|h)$")]

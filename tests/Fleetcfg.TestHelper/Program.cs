@@ -30,6 +30,10 @@ switch (args)
         using (File.Open(marker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             Thread.Sleep(TimeSpan.FromSeconds(30));
         return 0;
+    case ["--version"]:
+        // A tool that reads stdin while printing its version. It must see EOF, never the workload's input.
+        Console.WriteLine($"helper 1.2.3 stdin={(Console.In.ReadLine() is null ? "closed" : "read")}");
+        return 0;
     case ["exit", var code]:
         return int.Parse(code);
     case ["probe", var report, var code, var names, var files, .. var tail]:

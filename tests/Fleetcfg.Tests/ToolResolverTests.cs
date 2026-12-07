@@ -142,4 +142,11 @@ public class ToolResolverTests
         var specs = new Dictionary<string, ToolSpec> { ["codex"] = new() { Candidates = ["PATH:codex"], MinVersion = "latest" } };
         Assert.Throws<ManifestException>(() => new ToolResolver(box.Host(), specs, new FakeProbe()).Resolve("codex"));
     }
+
+    [Fact]
+    public void Version_probe_gives_the_tool_a_closed_stdin()
+    {
+        // R15-3: a probe must not read (or wait on) the input that belongs to an exec workload.
+        Assert.Equal("helper 1.2.3 stdin=closed", new ProcessToolProbe().VersionOutput(TestHelperTests.Binary)?.Trim());
+    }
 }

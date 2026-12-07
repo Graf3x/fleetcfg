@@ -6,8 +6,8 @@ namespace Fleetcfg;
 
 internal sealed class ProcessLaunchException(Win32Exception cause) : IOException("Candidate process did not start", cause);
 
-/// <summary>Exit code and combined stdout + stderr of a finished command.</summary>
-internal sealed record CommandResult(int ExitCode, string Output);
+/// <summary>Exit code and the two output streams of a finished command, kept apart.</summary>
+internal sealed record CommandResult(int ExitCode, string Stdout, string Stderr = "");
 
 /// <summary>Runs one command to completion. Injected so tests replay transcripts instead of starting processes.</summary>
 internal interface ICommandRunner
@@ -73,7 +73,7 @@ internal static class BoundedProcess
         try
         {
             Task.WhenAll(child.WaitForExitAsync(), stdout, stderr).WaitAsync(deadline).GetAwaiter().GetResult();
-            return new CommandResult(child.ExitCode, stdout.Result + stderr.Result);
+            return new CommandResult(child.ExitCode, stdout.Result, stderr.Result);
         }
         catch (TimeoutException)
         {

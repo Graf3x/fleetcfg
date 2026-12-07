@@ -1,0 +1,91 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Fleetcfg;
+
+/// <summary>Written as camelCase strings ("unchanged", "refused") in state.json and in the /v1/sync body.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<TargetStatus>))]
+public enum TargetStatus { Unchanged, Created, Updated, Removed, Skipped, Refused, Failed }
+
+/// <summary>AOT-safe string enum converter with camelCase names. Put it on any enum that goes into JSON.</summary>
+public sealed class CamelCaseEnumConverter<TEnum>() : JsonStringEnumConverter<TEnum>(JsonNamingPolicy.CamelCase)
+    where TEnum : struct, Enum;
+
+/// <summary>What happened to one target in one run.</summary>
+public sealed record TargetResult(string Id, TargetStatus Status, string? Message = null);
+
+/// <summary>What fleetcfg remembers about a target it owns.</summary>
+public sealed class TargetState
+{
+    /// <summary>"file", "merge" or "skill".</summary>
+    public string Kind { get; set; } = "";
+
+    /// <summary>For merges: JSON Pointers of the leaves written last time, used to prune.</summary>
+    public List<string>? Leaves { get; set; }
+
+    /// <summary>For merges: the validator ("t3-settings") so a removal can report a pending T3 restart.</summary>
+    public string? Validate { get; set; }
+}
+
+/// <summary>~/.fleetcfg/state.json. M2-M5 add properties here; unknown properties are ignored on read.</summary>
+public sealed class State
+{
+    public string? Commit { get; set; }
+    public DateTimeOffset? AppliedAt { get; set; }
+
+    /// <summary>Owned targets, keyed by target id ("file:~/...", "merge:~/...", "skill:~/...").</summary>
+    public Dictionary<string, TargetState> Targets { get; set; } = new(StringComparer.Ordinal);
+
+    public List<TargetResult> Results { get; set; } = [];
+    public List<string> Pending { get; set; } = [];
+}
+
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    RespectNullableAnnotations = true)]
+[JsonSerializable(typeof(State))]
+internal sealed partial class StateJsonContext : JsonSerializerContext;
+
+public static class StateStore
+{
+    public static string PathFor(HostContext host) => Path.Combine(host.StateDir, "state.json");
+
+    /// <summary>Missing or unreadable state means "fleetcfg owns nothing yet".</summary>
+    public static State Load(HostContext host)
+    {
+        string path = PathFor(host);
+        if (!File.Exists(path)) return new State();
+        try
+        {
+            return ForHost(JsonSerializer.Deserialize(File.ReadAllBytes(path), StateJsonContext.Default.State) ?? new State(), host);
+        }
+        catch (JsonException)
+        {
+            return new State();
+        }
+    }
+
+    /// <summary>Deep copy through JSON, so properties added by later milestones are carried along automatically.</summary>
+    public static State Clone(State state) =>
+        JsonSerializer.Deserialize(JsonSerializer.SerializeToUtf8Bytes(state, StateJsonContext.Default.State), StateJsonContext.Default.State)!;
+
+    /// <summary>
+    /// Re-keys Targets with the host's path comparer (ignoring case on Windows) and drops null entries a hand-edited
+    /// file may contain. If two ids differ only by case on Windows, the first one wins.
+    /// </summary>
+    internal static State ForHost(State state, HostContext host)
+    {
+        var targets = new Dictionary<string, TargetState>(host.PathComparer);
+        foreach ((string id, TargetState? t) in state.Targets)
+            if (t is not null) targets.TryAdd(id, t);
+        state.Targets = targets;
+        state.Results = [.. state.Results.Where(r => r is not null)];
+        state.Pending = [.. state.Pending.Where(p => p is not null)];
+        return state;
+    }
+
+    public static void Save(HostContext host, State state) =>
+        AtomicFile.Write(PathFor(host), JsonSerializer.SerializeToUtf8Bytes(state, StateJsonContext.Default.State));
+}

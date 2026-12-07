@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>sleeper</AssemblyName>
+    <RootNamespace>Sleeper</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest Condition="'$(Detached)' == 'true'">app.manifest</ApplicationManifest>
+    <DefineConstants Condition="'$(SpikeTag)' == 'B'">$(DefineConstants);TAG_B</DefineConstants>
+  </PropertyGroup>
+</Project>

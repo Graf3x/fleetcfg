@@ -25,6 +25,7 @@ internal sealed class StatusStore
         this.clock = clock;
         rows = File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllBytes(path),
             StatusJson.Default.DictionaryStringStatusRow) ?? throw new InvalidDataException("Invalid hub status file") : [];
+        Save(rows); // Verify the bind mount supports atomic replacement before reporting healthy.
     }
 
     public void Receive(SyncRequest request)
@@ -39,12 +40,17 @@ internal sealed class StatusStore
                 request.DesiredCommit, request.DesiredVersion, request.Results.Count(r => r.Outcome is "refused" or "failed"),
                 request.Results.Length, request.Pending.Where(SyncFields.IsPending).Distinct().ToArray(), repeated);
             var updated = new Dictionary<string, StatusRow>(rows) { [request.Host] = row };
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            string tmp = path + ".tmp";
-            File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(updated, StatusJson.Default.DictionaryStringStatusRow));
-            File.Move(tmp, path, overwrite: true);
+            Save(updated);
             rows[request.Host] = row;
         }
+    }
+
+    private void Save(Dictionary<string, StatusRow> snapshot)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string tmp = path + ".tmp";
+        File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(snapshot, StatusJson.Default.DictionaryStringStatusRow));
+        File.Move(tmp, path, overwrite: true);
     }
 
     private static bool UnmetTwice(string? actual, string? desired, string? priorActual, string? priorDesired) =>
@@ -70,7 +76,7 @@ internal sealed class StatusStore
                 if (r.DesiredVersion is null) notes.Add("desired version unknown");
                 if (mismatch) notes.Add(r.Repeated ? "still out of date" : "update pending");
                 notes.Add($"{r.Errors} errors / {r.Total} targets");
-                bool error = overdue || r.Repeated || r.Errors > 0 || r.Pending.Contains("secret delivery failed");
+                bool error = overdue || r.Repeated || r.Errors > 0 || r.Pending.Any(s => s is "secret delivery failed" or "hub unavailable");
                 html.Append(error ? "<tr class=\"error\">" : "<tr>");
                 foreach (string cell in new[] { host, r.Os, r.Seen.UtcDateTime.ToString("u"), r.Version,
                              r.Commit ?? "unknown", string.Join(", ", notes) })

@@ -1,0 +1,8 @@
+name: fleetcfg-hub
+host: mini
+ports: [20491]
+web: 20491
+keys: [MCBOX_TOKEN, FCFG_EDGE_ADDR]
+health:
+  http: http://127.0.0.1:20491/healthz
+  expectJson: {status: ok}

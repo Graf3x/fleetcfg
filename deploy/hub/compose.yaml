@@ -1,0 +1,12 @@
+services:
+  hub:
+    image: ghcr.io/graf3x/fleetcfg-hub:0.3.0
+    ports:
+      - "20491:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      FCFG_SECRET_MCBOX_TOKEN: ${MCBOX_TOKEN}
+      FCFG_EDGE_ADDR: ${FCFG_EDGE_ADDR}
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

@@ -1,0 +1,12 @@
+**
+!global.json
+!Directory.Build.props
+!src/
+!src/Fleetcfg/
+!src/Fleetcfg/SyncWire.cs
+!src/Fleetcfg.Hub/
+!src/Fleetcfg.Hub/*.cs
+!src/Fleetcfg.Hub/*.csproj
+**/bin
+**/obj
+.git

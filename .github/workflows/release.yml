@@ -24,6 +24,27 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
+  hub-image:
+    needs: [version, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish versioned hub image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          image="ghcr.io/graf3x/fleetcfg-hub:$VERSION"
+          docker build -f deploy/hub/Dockerfile -t "$image" .
+          docker push "$image"
+
   publish:
     needs: verify
     runs-on: ubuntu-latest

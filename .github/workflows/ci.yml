@@ -44,8 +44,11 @@ jobs:
         run: |
           docker compose -f deploy/hub/compose.yaml config --quiet
           docker build -f deploy/hub/Dockerfile -t fleetcfg-hub:ci .
-          id=$(docker run -d -p 127.0.0.1::8080 -e FCFG_EDGE_ADDR fleetcfg-hub:ci)
+          data="$(mktemp -d)/data"
+          id=$(docker run -d --restart unless-stopped -v "$data:/data" -p 127.0.0.1::8080 -e FCFG_EDGE_ADDR fleetcfg-hub:ci)
           trap 'docker rm -f "$id" >/dev/null' EXIT
+          sleep 15
+          test "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$id")" = "true 0"
           port=$(docker port "$id" 8080/tcp | cut -d: -f2)
           curl -fsS --retry-all-errors --retry 8 --retry-delay 1 --max-time 5 "http://127.0.0.1:$port/healthz" | jq -e '.status == "ok"'
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/v1/sync")" = 403

@@ -14,4 +14,12 @@
     <PackageReference Include="xunit.v3" Version="4.0.4" />
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fleetcfg.TestHelper/Fleetcfg.TestHelper.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Target Name="PublishTestHelper" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="../Fleetcfg.TestHelper/Program.cs;../Fleetcfg.TestHelper/Fleetcfg.TestHelper.csproj"
+          Outputs="$(TargetDir)testhelper/Fleetcfg.TestHelper$(NativeExecutableExtension)">
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)/../Fleetcfg.TestHelper&quot; -c $(Configuration) -r $(NETCoreSdkPortableRuntimeIdentifier) --self-contained false -p:PublishSingleFile=true -o &quot;$(TargetDir)testhelper&quot;" />
+  </Target>
 </Project>

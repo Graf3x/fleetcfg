@@ -35,6 +35,7 @@ public sealed record CliServices(
     /// <summary>Null: the trial gets what the outer 15-minute run has left (<see cref="RunCycle.TrialLimit"/>).</summary>
     internal TimeSpan? TrialTimeout { get; init; }
     internal ICommandRunner Commands { get; init; } = BoundedCommands.Instance;
+    internal WorkloadLauncher Launch { get; init; } = Workload.Start;
     public static CliServices Default { get; } = new(HostContext.Detect, TimeProvider.System, new ProcessToolProbe());
 }
 
@@ -47,6 +48,7 @@ public static class Cli
         ["selftest"] = Selftest,
         ["run"] = RunCycle.Run,
         ["status"] = RunCycle.Status,
+        ["exec"] = ExecCommand.Run,
         ["install"] = (args, o, e, s) => Schedule.Configure(true, args, o, e, s),
         ["uninstall"] = (args, o, e, s) => Schedule.Configure(false, args, o, e, s),
     };
@@ -88,6 +90,7 @@ public static class Cli
           fleetcfg run | status | install | uninstall
           fleetcfg selftest --from-dir <repo>
           fleetcfg apply --from-dir <repo> [--home <dir>] [--dry-run]
+          fleetcfg exec -- <command> [args...]
         """;
 
     private static int Selftest(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)

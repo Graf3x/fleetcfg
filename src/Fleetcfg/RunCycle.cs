@@ -54,14 +54,7 @@ internal static class RunCycle
     private static int Scheduled(HostContext host, State state, DateTimeOffset started, TextWriter stdout, TextWriter stderr, CliServices services)
     {
         SnapshotCache.PruneAbandonedWork(host, services.Clock.GetUtcNow());
-        var repo = services.Repository;
-        if (repo is null && (!Uri.TryCreate(Environment.GetEnvironmentVariable("FCFG_REPO") ?? SnapshotCache.DefaultRepository,
-                UriKind.Absolute, out repo) || repo.Scheme is not ("https" or "http")))
-        {
-            stderr.WriteLine("FCFG_REPO must be an HTTP or HTTPS repository URL");
-            return ExitCodes.Invalid;
-        }
-        var cache = new SnapshotCache(Http, repo, Path.Combine(host.StateDir, "repo"));
+        if (Cache(host, services, stderr) is not { } cache) return ExitCodes.Invalid;
         state.AttemptedSha = null;
         string? updateError = null;
         int code;
@@ -82,7 +75,7 @@ internal static class RunCycle
             catch (ReleaseException e) { updateError = e.Message; }
             if (trialResult is null)
             {
-                code = ApplySnapshot(host, ref state, snapshot, stdout, services);
+                code = ApplySnapshot(host, ref state, snapshot, stdout, services, out _);
                 if (updateError is not null)
                 {
                     state.RunNote = $"{updateError}; {state.RunNote}";
@@ -115,6 +108,60 @@ internal static class RunCycle
         return code;
     }
 
+    private static SnapshotCache? Cache(HostContext host, CliServices services, TextWriter stderr)
+    {
+        var repo = services.Repository;
+        if (repo is null && (!Uri.TryCreate(Environment.GetEnvironmentVariable("FCFG_REPO") ?? SnapshotCache.DefaultRepository,
+                UriKind.Absolute, out repo) || repo.Scheme is not ("https" or "http")))
+        {
+            stderr.WriteLine("FCFG_REPO must be an HTTP or HTTPS repository URL");
+            return null;
+        }
+        return new SnapshotCache(Http, repo, Path.Combine(host.StateDir, "repo"));
+    }
+
+    /// <summary>
+    /// exec's half of a run: the same snapshot selection, sync and apply, but no release check or download, because a
+    /// container follows its image (A4). Returns the secrets to hand to the workload, or null if it must not start.
+    /// </summary>
+    internal static int PrepareWorkload(HostContext host, CliServices services, TextWriter stdout, TextWriter stderr, out SecretDelivery? delivery)
+    {
+        delivery = null;
+        if (Cache(host, services, stderr) is not { } cache) return ExitCodes.Invalid;
+        var state = StateStore.Load(host);
+        var warnings = new List<string>();
+        int code;
+        try
+        {
+            var snapshot = cache.FetchAsync(cache.IsCached(state.Commit) ? state.Commit : state.LastGoodSha).GetAwaiter().GetResult();
+            state.AttemptedSha = snapshot.Rejection?.RejectedSha ?? snapshot.Sha;
+            code = ApplySnapshot(host, ref state, snapshot, stdout, services, out var applied);
+            if (snapshot.Rejection is { } rejection)
+            {
+                state.RunNote = $"{rejection.Message}; {state.RunNote}";
+                warnings.Add(rejection.Message);
+            }
+            if (applied?.Plan.Manifest.Agent.Version is { } pin && pin != BuildInfo.Version)
+            {
+                string note = $"pin mismatch: this image has fleetcfg {BuildInfo.Version}, the config pins {pin}";
+                state.RunNote = $"{note}; {state.RunNote}";
+                warnings.Add(note);
+            }
+            if (code == ExitCodes.Ok && applied is not null)
+            {
+                delivery = applied.Delivery;
+                if (delivery.Problem is { } problem && applied.Plan.SecretNames.Count > 0)
+                    warnings.Add($"{problem}; starting without requested secrets");
+            }
+        }
+        catch (SnapshotException e) { state.AttemptedSha = e.RejectedSha; state.RunNote = e.Message; code = FetchFailed; }
+        catch (ManifestException e) { state.RunNote = e.Message; code = ExitCodes.Invalid; }
+        StateStore.Save(host, state);
+        foreach (string warning in warnings) stderr.WriteLine($"fleetcfg: {warning}");
+        if (delivery is null) stderr.WriteLine($"exec: not starting the command (exit {code}): {state.RunNote}");
+        return code;
+    }
+
     private static int Trial(HostContext host, string directory, TextWriter stdout, TextWriter stderr, CliServices services)
     {
         var state = StateStore.Load(host);
@@ -132,18 +179,22 @@ internal static class RunCycle
         }
 
         // The supervising process owns the lock and has already fetched and verified this snapshot.
-        int code = ApplySnapshot(host, ref state, new Snapshot(sha!, directory), stdout, services);
+        int code = ApplySnapshot(host, ref state, new Snapshot(sha!, directory), stdout, services, out _);
         StateStore.Save(host, state);
         return code;
     }
 
-    private static int ApplySnapshot(HostContext host, ref State state, Snapshot snapshot, TextWriter stdout, CliServices services)
+    private sealed record Applied(Plan Plan, SecretDelivery Delivery);
+
+    private static int ApplySnapshot(HostContext host, ref State state, Snapshot snapshot, TextWriter stdout, CliServices services, out Applied? applied)
     {
+        applied = null;
         var engine = new Engine(host, services.Clock, services.Probe);
         try
         {
             var plan = engine.Plan(snapshot.Directory, state);
             var delivery = services.Broker.Sync(host, plan, state, snapshot).GetAwaiter().GetResult();
+            applied = new Applied(plan, delivery);
             var report = engine.Apply(plan, state, dryRun: false, commit: snapshot.Sha);
             state = StateStore.Load(host);
             var ensured = new EnsureRunner(host, services.Commands, services.Clock).Run(plan, state, snapshot.Sha);

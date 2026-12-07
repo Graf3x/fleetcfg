@@ -32,6 +32,16 @@ switch (args)
         return 0;
     case ["exit", var code]:
         return int.Parse(code);
+    case ["probe", var report, var code, var names, var files, .. var tail]:
+        // A workload stand-in. Reports only the test-owned names (comma-separated) and paths ("|"-separated) it is given.
+        var seen = new List<string> { "cwd=" + Environment.CurrentDirectory, "pid=" + Environment.ProcessId };
+        seen.AddRange(tail.Select(a => "arg=" + a));
+        foreach (var name in names.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            seen.Add(Environment.GetEnvironmentVariable(name) is { } value ? $"env:{name}={value}" : $"unset:{name}");
+        foreach (var file in files.Split('|', StringSplitOptions.RemoveEmptyEntries))
+            seen.Add($"file:{file}={File.Exists(file)}");
+        File.WriteAllText(report, JsonSerializer.Serialize(seen.ToArray()));
+        return int.Parse(code);
     case ["env", var name]:
         return Environment.GetEnvironmentVariable(name) == Environment.GetEnvironmentVariable("FCFG_TEST_EXPECTED") ? 0 : 1;
     case ["run", "--trial", "--from-dir", var dir]:

@@ -131,3 +131,19 @@ All seven R9 fixes were confirmed: each original reproduction now passes, and ea
 | R14a | Deviation 2: `exec` doesn't start the workload when apply exits 1, so a transient plugin-install failure keeps a container from starting | Override it. `exec` always starts the workload once the apply attempt is over, whatever the apply result was, including an unexpected exception. It prints a one-line warning to stderr for any result other than ok. Problems show up in status and on the hub, never as a container that won't start. |
 | R14b | Deviation 3: an unresolved tool is `skipped`, and a resolved tool that can't launch is `failed` (below 70) | Accepted. |
 | R14c | The S5 seam for plugin install and marketplace add | Accepted. The real manifest declares no Codex marketplace ensure until S5 confirms the forms. |
+
+## Rulings on astra's M5 review (`fbc977d`)
+
+| # | Finding | Ruling |
+|---|---|---|
+| R15-1 | An ensure's worker outlives its deadline after the wrapper exits while still holding the pipes | Deferred, in line with R7. The run itself is bounded. A daemonizing child is left as a stray, and a Job Object or process group comes only if strays are actually seen. |
+| R15-2 | PID 1 ignores SIGTERM during the apply before handoff | Fix. `exec` registers SIGTERM/SIGINT (`PosixSignalRegistration`) from the start. A stop before handoff cancels preparation and exits 143 without starting the workload. Once handoff happens, the workload owns signals as it does today. |
+| R15-3 | A version probe reads the workload's stdin | Fix. Redirect and close stdin for every probe. |
+| R15-4 | `exec` writes its preparation output to stdout | Fix. In `exec`, all fleetcfg output goes to stderr. |
+| R15-5 | stderr is merged into presence checks | Fix. Presence checks and plugin JSON read stdout only. |
+| R15-6 | An ensure that doesn't apply suppresses one that does | Fix, same principle as R9a. Evaluate `when` before deduplicating. |
+| R15-7 | A malformed `extraKnownMarketplaces` entry exits 70 | Fix. Validate the type and report it as a config error, below 70. |
+| R15-8 | An empty program token in `check`/`run` exits 70 | Fix. Reject it during manifest validation. |
+| R15-9 | A one-shot container never reports its ensure results to the hub | Fix. After apply and before handoff, `exec` sends one more status-only POST with a 5-second limit. Failure is ignored. |
+| R15-10 | `execvpe` falls back to the shell on ENOEXEC | Deferred. The workload is the container's own command, and this matches how shells behave. |
+| R15-11 | NIT: a `1200h` timeout exits 70 | Promoted because it falls into exit class (b). Cap ensure timeouts at 1h during validation. |

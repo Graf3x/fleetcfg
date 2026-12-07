@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace Fleetcfg.Tests;
 
 public class AtomicFileTests
@@ -41,5 +43,34 @@ public class AtomicFileTests
         Assert.True(Directory.Exists(path));
         Assert.Equal("keep", File.ReadAllText(Path.Combine(path, "keep.txt")));
         Assert.Empty(Directory.GetFiles(box.Home, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite)]
+    [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead)]
+    [UnsupportedOSPlatform("windows")]
+    public void Replacing_a_file_keeps_its_unix_mode(UnixFileMode mode)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows keeps the profile's inherited ACLs");
+        using var box = new Sandbox();
+        string path = box.HomeFile("secret.json", "old");
+        File.SetUnixFileMode(path, mode);
+
+        AtomicFile.Write(path, "new"u8.ToArray());
+
+        Assert.Equal(mode, File.GetUnixFileMode(path));
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void A_new_file_is_readable_by_its_owner_only()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows keeps the profile's inherited ACLs");
+        using var box = new Sandbox();
+        string path = box.HomePath("new.json");
+
+        AtomicFile.Write(path, "x"u8.ToArray());
+
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
     }
 }

@@ -63,6 +63,7 @@ jobs:
         shell: bash
         run: |
           home="$RUNNER_TEMP/smoke-home"
+          ./out/fleetcfg.exe selftest --from-dir tests/fixtures/smoke-repo
           ./out/fleetcfg.exe apply --from-dir tests/fixtures/smoke-repo --home "$home"
           ./out/fleetcfg.exe apply --from-dir tests/fixtures/smoke-repo --home "$home" | tee second.txt
           grep -q "4 targets: 4 unchanged" second.txt
@@ -97,6 +98,7 @@ jobs:
         shell: bash
         run: |
           home="$RUNNER_TEMP/smoke-home"
+          ./out/fleetcfg selftest --from-dir tests/fixtures/smoke-repo
           ./out/fleetcfg apply --from-dir tests/fixtures/smoke-repo --home "$home"
           ./out/fleetcfg apply --from-dir tests/fixtures/smoke-repo --home "$home" | tee second.txt
           grep -q "4 targets: 4 unchanged" second.txt

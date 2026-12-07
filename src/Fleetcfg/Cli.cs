@@ -38,6 +38,7 @@ public static class Cli
     private static readonly Dictionary<string, Func<string[], TextWriter, TextWriter, CliServices, int>> Commands = new()
     {
         ["apply"] = Apply,
+        ["selftest"] = Selftest,
         ["run"] = RunCycle.Run,
         ["status"] = RunCycle.Status,
         ["install"] = (args, o, e, s) => Schedule.Configure(true, args, o, e, s),
@@ -77,8 +78,15 @@ public static class Cli
         usage:
           fleetcfg --version
           fleetcfg run | status | install | uninstall
+          fleetcfg selftest --from-dir <repo>
           fleetcfg apply --from-dir <repo> [--home <dir>] [--dry-run]
         """;
+
+    private static int Selftest(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)
+    {
+        if (args is not ["--from-dir", var repo]) { stderr.WriteLine(Usage); return ExitCodes.Invalid; }
+        return Apply(["--from-dir", repo, "--dry-run"], stdout, stderr, services);
+    }
 
     private static int Apply(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)
     {

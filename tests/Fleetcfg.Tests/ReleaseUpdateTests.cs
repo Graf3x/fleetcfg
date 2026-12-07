@@ -1,0 +1,90 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Fleetcfg.Tests;
+
+public class ReleaseUpdateTests
+{
+    internal static readonly string Asset = OperatingSystem.IsWindows() ? "fleetcfg-win-x64.exe" : "fleetcfg-linux-x64";
+    internal static string ServeRelease(FixtureForge server, string version)
+    {
+        var path = "/releases/download/v" + version + "/";
+        byte[] image = File.ReadAllBytes(TestHelperTests.Binary);
+        server.Assets[path + Asset] = image;
+        server.Assets[path + "SHA256SUMS"] = Encoding.ASCII.GetBytes($"{Convert.ToHexString(SHA256.HashData(image))}  {Asset}\n");
+        return path;
+    }
+
+    [Theory]
+    [InlineData("wrongHash")]
+    [InlineData("otherRid")]
+    [InlineData("duplicate")]
+    [InlineData("selftest")]
+    public async Task ConfirmedBadPinIsSuppressedUntilItChanges(string fault)
+    {
+        using var box = new Sandbox();
+        using var server = new FixtureForge();
+        using var http = new HttpClient();
+        var state = new State();
+        var host = box.Host();
+        var updater = new ReleaseUpdate(http, server.Releases);
+        var snapshot = new Snapshot(server.Sha, box.Repo);
+        var path = ServeRelease(server, "1.2.3") + "SHA256SUMS";
+        byte[] sums = server.Assets[path];
+        if (fault == "selftest") box.RepoFile("fixture-selftest", "1");
+        else server.Assets[path] = fault switch
+        {
+            "duplicate" => [.. sums, .. sums],
+            "wrongHash" => Encoding.ASCII.GetBytes($"{new string('0', 64)}  {Asset}\n"),
+            _ => Encoding.ASCII.GetBytes(Encoding.ASCII.GetString(sums).Replace(Asset, "other"))
+        };
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{"version":"1.2.3","schema":99},"files":"new schema"}""");
+        await Assert.ThrowsAsync<ReleaseException>(() => updater.Prepare(host, snapshot, state, "1.0.0"));
+        Assert.Equal("1.2.3", state.FailedPin);
+        var count = server.AssetRequests;
+        await Assert.ThrowsAsync<ReleaseException>(() => updater.Prepare(host, snapshot, state, "1.0.0"));
+        Assert.Equal(count, server.AssetRequests);
+        box.RepoFile("fixture-selftest", "0");
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{"version":"1.2.4","schema":99},"files":"new schema"}""");
+        ServeRelease(server, "1.2.4");
+        var staged = await updater.Prepare(host, snapshot, state, "1.0.0");
+        Assert.NotNull(staged);
+        Assert.Equal(File.ReadAllBytes(TestHelperTests.Binary), File.ReadAllBytes(staged.Path));
+        Assert.Null(state.FailedPin);
+    }
+
+    [Fact]
+    public async Task TransportFailureRetriesAndInvalidPinNeverRequestsAnAsset()
+    {
+        using var box = new Sandbox();
+        using var server = new FixtureForge();
+        using var http = new HttpClient();
+        var updater = new ReleaseUpdate(http, server.Releases);
+        var state = new State();
+        var snap = new Snapshot(server.Sha, box.Repo);
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{"version":"latest"}}""");
+        await Assert.ThrowsAsync<ManifestException>(() => updater.Prepare(box.Host(), snap, state, "1.0.0"));
+        Assert.Equal(0, server.AssetRequests);
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{"version":"2.0.0"}}""");
+        await Assert.ThrowsAsync<ReleaseException>(() => updater.Prepare(box.Host(), snap, state, "1.0.0"));
+        Assert.Null(state.FailedPin);
+        ServeRelease(server, "2.0.0");
+        Assert.NotNull(await updater.Prepare(box.Host(), snap, state, "1.0.0"));
+    }
+
+    [Fact]
+    public void SelftestValidatesWithoutChangingTargetsOrCreatingState()
+    {
+        using var box = new Sandbox();
+        box.HomeFile("target", "existing");
+        box.RepoFile("source", "desired");
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{},"files":[{"src":"source","dest":"~/target"}]}""");
+        var services = new CliServices(_ => box.Host(), TimeProvider.System, new FakeProbe());
+        int Test() => Cli.Run(["selftest", "--from-dir", box.Repo], TextWriter.Null, TextWriter.Null, services);
+        Assert.Equal(0, Test());
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{"schema":999}}""");
+        Assert.Equal(ExitCodes.NeedsUpgrade, Test());
+        Assert.False(Directory.Exists(box.Host().StateDir));
+        Assert.Equal("existing", box.ReadHome("target"));
+    }
+}

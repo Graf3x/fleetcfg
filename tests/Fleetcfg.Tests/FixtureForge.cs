@@ -17,6 +17,9 @@ internal sealed class FixtureForge : IDisposable
     public bool Offline { get; set; }
     public int ArchiveRequests { get; private set; }
     public Uri Repo { get; }
+    public readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> Assets = new();
+    public int AssetRequests { get; private set; }
+    public Uri Releases => new(Repo, "/releases/download/");
 
     public FixtureForge()
     {
@@ -35,6 +38,12 @@ internal sealed class FixtureForge : IDisposable
             string? request = await reader.ReadLineAsync();
             while (await reader.ReadLineAsync() is { Length: > 0 }) { }
             byte[]? body = null;
+            string? path = request?.Split(' ').ElementAtOrDefault(1);
+            if (path?.StartsWith("/releases/download/", StringComparison.Ordinal) == true)
+            {
+                AssetRequests++;
+                if (!Offline) Assets.TryGetValue(path, out body);
+            }
             if (!Offline && request == "GET /api/v1/repos/fixture/settings/branches/main HTTP/1.1")
                 body = Encoding.UTF8.GetBytes("{\"commit\":{\"id\":\"" + Sha + "\"}}");
             if (!Offline && request == $"GET /fixture/settings/archive/{Sha}.tar.gz HTTP/1.1")

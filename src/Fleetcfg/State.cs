@@ -36,6 +36,7 @@ public sealed class State
     public string? PreviousGoodSha { get; set; }
     public string? AttemptedSha { get; set; }
     public string? RunNote { get; set; }
+    public string? FailedPin { get; set; }
     public DateTimeOffset? AppliedAt { get; set; }
 
     /// <summary>Owned targets, keyed by target id ("file:~/...", "merge:~/...", "skill:~/...").</summary>

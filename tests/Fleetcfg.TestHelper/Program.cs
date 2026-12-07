@@ -20,6 +20,9 @@ switch (args)
             child.WaitForExit();
         }
         return 0;
+    case ["selftest", "--from-dir", var snapshot]:
+        string fixture = Path.Combine(snapshot, "fixture-selftest");
+        return File.Exists(fixture) ? int.Parse(File.ReadAllText(fixture)) : 0;
     case ["sleep"]:
         Thread.Sleep(Timeout.Infinite);
         return 0;

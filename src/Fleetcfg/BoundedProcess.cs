@@ -3,6 +3,8 @@ using System.Diagnostics;
 
 namespace Fleetcfg;
 
+internal sealed class ProcessLaunchException(Win32Exception cause) : IOException("Candidate process did not start", cause);
+
 internal static class BoundedProcess
 {
     // The old agent judges both candidates. Keep argv boundaries and inherit diagnostics.
@@ -12,7 +14,7 @@ internal static class BoundedProcess
         foreach (string arg in args) info.ArgumentList.Add(arg);
         using var child = new Process { StartInfo = info };
         try { child.Start(); }
-        catch (Win32Exception) { return ExitCodes.Internal; }
+        catch (Win32Exception e) { throw new ProcessLaunchException(e); }
         if (child.WaitForExit(deadline)) return child.ExitCode;
 
         try { child.Kill(entireProcessTree: true); }

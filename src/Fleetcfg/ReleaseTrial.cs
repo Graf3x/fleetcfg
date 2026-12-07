@@ -12,20 +12,42 @@ internal static class ReleaseTrial
     internal static int Activate(HostContext host, State state, StagedRelease staged, Snapshot snapshot, TimeSpan timeout)
     {
         string current = Installed(host, "fleetcfg");
-        var beforeSwap = StateStore.Clone(state);
+        var beforeSwap = state;
+        state = StateStore.Clone(beforeSwap);
         state.TrialVersion = staged.Version;
         state.TrialPending = true;
         state.BinaryStrikes = 1; // If the judge and child both die, the interrupted trial counts once.
         state.RunNote = $"trial:{staged.Version}";
         StateStore.Save(host, state);
 
-        try { Swap(current, Installed(host, "fleetcfg.prev"), staged.Path); }
+        string previous = Installed(host, "fleetcfg.prev");
+        string? older;
+        try { older = Swap(current, previous, staged.Path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             StateStore.Save(host, beforeSwap);
             throw;
         }
-        int code = BoundedProcess.Run(current, ["run", "--trial", "--from-dir", snapshot.Directory], timeout);
+        int code;
+        try { code = BoundedProcess.Run(current, ["run", "--trial", "--from-dir", snapshot.Directory], timeout); }
+        catch (ProcessLaunchException)
+        {
+            // No child ran. Restore the parent's rollback chain as well as its canonical image.
+            if (older is null) CopyPrevious(previous, current, overwrite: true);
+            else
+            {
+                File.Move(previous, current, overwrite: true);
+                File.Move(older, previous);
+            }
+            StateStore.Save(host, beforeSwap);
+            throw new ReleaseException($"release {staged.Version} trial could not start; retry next run");
+        }
+        if (older is not null)
+        {
+            try { File.Delete(older); }
+            catch (IOException) { } // A later update can reuse this slot.
+            catch (UnauthorizedAccessException) { }
+        }
         state = StateStore.Load(host);
         if (ExitCodes.IsBinaryFailure(code))
             Revert(host, state, $"trial exited {code}");
@@ -39,7 +61,7 @@ internal static class ReleaseTrial
         return code;
     }
 
-    internal static void Swap(string current, string previous, string candidate)
+    internal static string? Swap(string current, string previous, string candidate)
     {
         string backup = previous + ".older";
         bool hadPrevious = File.Exists(previous);
@@ -60,13 +82,7 @@ internal static class ReleaseTrial
             if (hadPrevious && File.Exists(current)) File.Move(backup, previous, overwrite: true);
             throw;
         }
-        // The new current and previous are now committed. A sharing violation can defer cleanup one update.
-        if (hadPrevious)
-        {
-            try { File.Delete(backup); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
+        return hadPrevious ? backup : null;
     }
 
     internal static bool BeginAttempt(HostContext host, State state)
@@ -126,12 +142,12 @@ internal static class ReleaseTrial
         // Leave this single fixed slot for the next rollback to replace.
     }
 
-    private static void CopyPrevious(string previous, string current)
+    private static void CopyPrevious(string previous, string current, bool overwrite = false)
     {
         var restore = current + ".restore";
         File.Delete(restore); // A previous restore may have stopped after copying a read-only executable.
         File.Copy(previous, restore);
-        File.Move(restore, current);
+        File.Move(restore, current, overwrite);
     }
 
     private static void ClearTrial(State state)

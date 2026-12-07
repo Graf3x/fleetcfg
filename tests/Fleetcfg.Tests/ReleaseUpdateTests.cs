@@ -17,8 +17,7 @@ public class ReleaseUpdateTests
 
     [Theory]
     [InlineData("wrongHash")]
-    [InlineData("otherRid")]
-    [InlineData("duplicate")]
+
     [InlineData("selftest")]
     public async Task ConfirmedBadPinIsSuppressedUntilItChanges(string fault)
     {
@@ -30,14 +29,8 @@ public class ReleaseUpdateTests
         var updater = new ReleaseUpdate(http, server.Releases);
         var snapshot = new Snapshot(server.Sha, box.Repo);
         var path = ServeRelease(server, "1.2.3") + "SHA256SUMS";
-        byte[] sums = server.Assets[path];
-        if (fault == "selftest") box.RepoFile("fixture-selftest", "1");
-        else server.Assets[path] = fault switch
-        {
-            "duplicate" => [.. sums, .. sums],
-            "wrongHash" => Encoding.ASCII.GetBytes($"{new string('0', 64)}  {Asset}\n"),
-            _ => Encoding.ASCII.GetBytes(Encoding.ASCII.GetString(sums).Replace(Asset, "other"))
-        };
+        if (fault == "selftest") box.RepoFile("fixture-selftest", "70");
+        else server.Assets[path] = Encoding.ASCII.GetBytes($"{new string('0', 64)}  {Asset}\n");
         box.RepoFile("fleetcfg.jsonc", """{"agent":{"version":"1.2.3","schema":99},"files":"new schema"}""");
         await Assert.ThrowsAsync<ReleaseException>(() => updater.Prepare(host, snapshot, state, "1.0.0"));
         Assert.Equal("1.2.3", state.FailedPin);
@@ -51,6 +44,42 @@ public class ReleaseUpdateTests
         Assert.NotNull(staged);
         Assert.Equal(File.ReadAllBytes(TestHelperTests.Binary), File.ReadAllBytes(staged.Path));
         Assert.Null(state.FailedPin);
+    }
+
+    [Theory]
+    [InlineData("selftest-2")]
+    [InlineData("selftest-5")]
+    [InlineData("missing-checksum")]
+    [InlineData("duplicate-checksum")]
+    [InlineData("cannot-launch")]
+    public async Task TransientPreflightFailureIsRetried(string fault)
+    {
+        using var box = new Sandbox();
+        using var server = new FixtureForge();
+        using var http = new HttpClient();
+        var updater = new ReleaseUpdate(http, server.Releases);
+        var state = new State();
+        var snap = new Snapshot(server.Sha, box.Repo);
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{"version":"1.2.3"}}""");
+        string root = ServeRelease(server, "1.2.3");
+        string checksum = root + "SHA256SUMS";
+        byte[] sums = server.Assets[checksum];
+        switch (fault)
+        {
+            case "missing-checksum": server.Assets[checksum] = []; break;
+            case "duplicate-checksum": server.Assets[checksum] = [.. sums, .. sums]; break;
+            case "cannot-launch":
+                byte[] invalidImage = [0, 0, 0, 0];
+                server.Assets[root + Asset] = invalidImage;
+                server.Assets[checksum] = Encoding.ASCII.GetBytes($"{Convert.ToHexString(SHA256.HashData(invalidImage))}  {Asset}\n");
+                break;
+            default: box.RepoFile("fixture-selftest", fault.Split('-')[1]); break;
+        }
+        await Assert.ThrowsAsync<ReleaseException>(() => updater.Prepare(box.Host(), snap, state, "1.0.0"));
+        Assert.Null(state.FailedPin);
+        ServeRelease(server, "1.2.3");
+        box.RepoFile("fixture-selftest", "0");
+        Assert.NotNull(await updater.Prepare(box.Host(), snap, state, "1.0.0"));
     }
 
     [Fact]

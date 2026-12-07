@@ -188,6 +188,39 @@ public class ReleaseTrialTests
     }
 
     [Fact]
+    public void LaunchFailureIsNotABinaryFailure()
+    {
+        using var box = new Sandbox();
+        string exe = box.HomePath("absent" + Path.GetExtension(TestHelperTests.Binary));
+        Assert.ThrowsAny<IOException>(() => BoundedProcess.Run(exe, ["exit", "0"], TimeSpan.FromSeconds(1)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TrialLaunchFailureRestoresCurrentAndItsRollbackState(bool hadPrevious)
+    {
+        using var box = new Sandbox();
+        var host = box.Host();
+        Directory.CreateDirectory(Path.GetDirectoryName(Current(box))!);
+        File.WriteAllText(Current(box), "current");
+        if (hadPrevious) File.WriteAllText(Previous(box), "earlier");
+        var state = new State { TrialVersion = hadPrevious ? BuildInfo.Version : null };
+        StateStore.Save(host, state);
+        string staged = Current(box) + ".candidate";
+        File.WriteAllBytes(staged, [0, 1, 2, 3]);
+        Assert.Throws<ReleaseException>(() => ReleaseTrial.Activate(host, state, new StagedRelease(Pin, staged),
+            new Snapshot(new string('a', 40), box.Repo), TimeSpan.FromSeconds(1)));
+        var after = StateStore.Load(host);
+        Assert.Equal(hadPrevious ? BuildInfo.Version : null, after.TrialVersion);
+        Assert.Equal(0, after.BinaryStrikes);
+        Assert.False(after.TrialPending);
+        Assert.Null(after.FailedPin);
+        Assert.Equal("current", File.ReadAllText(Current(box)));
+        Assert.Equal(hadPrevious ? "earlier" : "current", File.ReadAllText(Previous(box)));
+    }
+
+    [Fact]
     public void FailedActivationKeepsEarlierRollbackTracking()
     {
         using var box = new Sandbox();

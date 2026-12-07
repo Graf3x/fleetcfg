@@ -37,7 +37,7 @@ internal sealed partial class ReleaseUpdate(HttpClient http, Uri origin)
                 .Where(line => line.Length >= 66 && line[64] == ' ' && line[65] is ' ' or '*' && line[66..] == asset)
                 .ToArray();
             if (matches.Length != 1 || !matches[0][..64].All(char.IsAsciiHexDigit))
-                throw Reject(state, pin, "missing or ambiguous asset checksum");
+                throw new ReleaseException($"release {pin} has no unique valid asset checksum; retry next run");
 
             File.Delete(staged); // An interrupted preflight may have left a read-only executable.
             using var body = await http.GetStreamAsync(new Uri(release, asset), limit.Token);
@@ -53,9 +53,14 @@ internal sealed partial class ReleaseUpdate(HttpClient http, Uri origin)
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(staged, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             int code = BoundedProcess.Run(staged, ["selftest", "--from-dir", snapshot.Directory], PreflightLimit);
-            if (code != ExitCodes.Ok) throw Reject(state, pin, $"candidate selftest exited {code}");
+            if (ExitCodes.IsBinaryFailure(code)) throw Reject(state, pin, $"candidate selftest exited {code}");
+            if (code != ExitCodes.Ok) throw new ReleaseException($"release {pin} selftest exited {code}; retry next run");
             ready = true;
             return new StagedRelease(pin, staged);
+        }
+        catch (ProcessLaunchException)
+        {
+            throw new ReleaseException($"release {pin} selftest could not start; retry next run");
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or HttpIOException)
         {

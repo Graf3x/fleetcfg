@@ -120,4 +120,21 @@ public class SkillApplierTests
         Assert.False(Path.Exists(box.HomePath(".claude/skills/alpha/empty")));
         Assert.Equal("keep", File.ReadAllText(Path.Combine(outside, "keep.md")));
     }
+
+    [Fact]
+    public void A_takeover_that_cannot_stage_the_new_skill_leaves_the_old_folder_live()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "needs Windows file locking to make staging fail");
+        using var box = new Sandbox();
+        string source = box.RepoFile("skills/alpha/SKILL.md", "repo");
+        box.HomeFile(".claude/skills/alpha/SKILL.md", "hand installed");
+        var ctx = Ctx(box);
+
+        using (new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.ThrowsAny<IOException>(() => SkillApplier.Apply(Target(box), ctx));
+
+        Assert.Equal("hand installed", box.ReadHome(".claude/skills/alpha/SKILL.md"));
+        Assert.Equal(TargetStatus.Updated, SkillApplier.Apply(Target(box), Ctx(box)).Status);
+        Assert.Equal("repo", box.ReadHome(".claude/skills/alpha/SKILL.md"));
+    }
 }

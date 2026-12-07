@@ -48,9 +48,10 @@ public static class SkillDirs
 
     /// <summary>
     /// Builds the new folder beside dest, then swaps it in with two renames. If the swap fails, the old folder is
-    /// put back and the exception propagates.
+    /// put back and the exception propagates. With backupTo, the old folder is moved there intact (a takeover)
+    /// instead of being deleted; nothing is moved until the new folder is fully staged.
     /// </summary>
-    public static void Replace(string src, string dest)
+    public static void Replace(string src, string dest, string? backupTo = null)
     {
         string parent = Path.GetDirectoryName(dest)!;
         string name = Path.GetFileName(dest);
@@ -66,17 +67,18 @@ public static class SkillDirs
             File.WriteAllText(Path.Combine(tmp, Marker), MarkerText);
             if (Directory.Exists(dest))
             {
-                Directory.Move(dest, old);
+                string aside = backupTo ?? old;
+                Directory.Move(dest, aside);
                 try
                 {
                     Directory.Move(tmp, dest);
                 }
                 catch
                 {
-                    Directory.Move(old, dest);
+                    Directory.Move(aside, dest);
                     throw;
                 }
-                DeleteTree(old);
+                if (backupTo is null) DeleteTree(old);
             }
             else
             {
@@ -164,12 +166,19 @@ public sealed class Backups(HostContext host, DateTimeOffset now)
     /// </summary>
     public string Save(string absPath)
     {
-        string dest = Path.Combine(Root, Path.GetRelativePath(host.Home, absPath));
-        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        string dest = PathFor(absPath);
         if (File.Exists(absPath))
             File.Copy(absPath, dest, overwrite: true);
         else if (Directory.Exists(absPath))
             Directory.Move(absPath, dest);
+        return dest;
+    }
+
+    /// <summary>Where absPath goes in the backup folder. Creates the parent folder, not the path itself.</summary>
+    public string PathFor(string absPath)
+    {
+        string dest = Path.Combine(Root, Path.GetRelativePath(host.Home, absPath));
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         return dest;
     }
 }

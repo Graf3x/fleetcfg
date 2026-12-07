@@ -11,8 +11,11 @@ public static class SkillApplier
             c.Own(t.Id, new TargetState { Kind = TargetIds.Skill });
             return new TargetResult(t.Id, TargetStatus.Unchanged);
         }
-        string? note = exists && !managed ? c.TakeOver(t.Dest) : null;
-        if (!c.DryRun) SkillDirs.Replace(t.Source, t.Dest);
+        // A takeover moves the old folder into the backup only once the new one is staged (SkillDirs.Replace).
+        bool takeover = exists && !managed;
+        string? backup = takeover && !c.DryRun ? c.Backups.PathFor(t.Dest) : null;
+        string? note = !takeover ? null : backup is null ? "would back up the existing copy first" : "backed up to " + backup;
+        if (!c.DryRun) SkillDirs.Replace(t.Source, t.Dest, backup);
         c.Own(t.Id, new TargetState { Kind = TargetIds.Skill });
         return new TargetResult(t.Id, exists ? TargetStatus.Updated : TargetStatus.Created, note);
     }

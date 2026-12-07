@@ -54,7 +54,8 @@ public static partial class T3SettingsValidator
                     errors.Add($"{at}.transport.type: must be \"stdio\" or \"http\"");
                     break;
             }
-            if (t["oauth"] is JsonObject oauth && oauth["clientSecret"] is { } secret && !IsWholeReference(Str(secret)))
+            // Present means checked, including an explicit null.
+            if (t["oauth"] is JsonObject oauth && oauth.TryGetPropertyValue("clientSecret", out JsonNode? secret) && !IsWholeReference(Str(secret)))
                 errors.Add($"{at}.transport.oauth.clientSecret: must be exactly one ${{NAME}} reference, with no other text (R1)");
         }
         return errors;

@@ -132,4 +132,17 @@ public class T3SettingsValidatorTests
             """.Replace("SECRET", secret);
         Assert.Equal(valid, !Check(json, "gh").Any(e => e.Contains("clientSecret")));
     }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("42")]
+    [InlineData("{}")]
+    public void A_client_secret_that_is_present_must_be_a_reference(string value)
+    {
+        string json = """
+            { "mcpServers": { "gh": { "transport": { "type": "http", "url": "https://x/mcp",
+              "oauth": { "clientId": "id", "clientSecret": VALUE } } } } }
+            """.Replace("VALUE", value);
+        Assert.Contains(Check(json, "gh"), e => e.Contains("clientSecret"));
+    }
 }

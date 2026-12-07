@@ -2,7 +2,7 @@
 
 Five spikes run before any fleetcfg code depends on their answers. The runbook is `docs/council/plan-m0.md`. Fill each table as its task runs. "n/a" is a valid entry; an empty cell means the check has not run.
 
-This file is public. Write every private address as a placeholder (`<nas-lan-ip>`, `<mini-lan-ip>`, `<nas-tailnet-ip>`, `<mini-tailnet-ip>`, `<docker-gateway>`, `<edge-addr>`), and put the literal value in `local/addresses.md`, which git ignores. CI fails on a private IPv4 address anywhere under `docs/`.
+This file is public. Write every private address as a placeholder (`<nas-lan-ip>`, `<mini-lan-ip>`, `<nas-tailnet-ip>`, `<mini-tailnet-ip>`, `<docker-gateway>`, `<edge-addr>`, `<navistudio-lan-ip>`), and put the literal value in `local/addresses.md`, which git ignores. CI fails on a private IPv4 address anywhere under `docs/`.
 
 ## Decisions
 
@@ -10,7 +10,7 @@ Filled in last (plan-m0 Task 13). One sentence per row, stated as a fact.
 
 | Decision | From | Result |
 |---|---|---|
-| `FCFG_EDGE_ADDR` | S1 |  |
+| `FCFG_EDGE_ADDR` | S1 | `<edge-addr>`: the NAS's address on mini's LAN. The fence works (2026-12-06). |
 | What delivers a rotated key to a running app | S1 |  |
 | Windowless approach on Windows | S2 |  |
 | Does the task time limit kill child processes | S2 |  |
@@ -50,23 +50,32 @@ One line per sentence of the design that a result changed, with the spike that c
 
 ## S1 · Edge fence and key rotation
 
-Echo app `fcfg-echo` on Fleet host `mini`, port 20900.
+Echo app `fcfg-echo` on Fleet host `mini`, port 20900. Steps 1–5 ran on 2026-12-06. The rotation (step 6) waits for the owner to approve the canary key.
+
+The forwarding headers were the same in every edge request: `X-Forwarded-For: <docker-gateway>`, `X-Forwarded-Proto: https`, `X-Forwarded-Host: fcfg-echo.int.graf3x.com`, `Via: 1.1 Caddy`, `Host: fcfg-echo.int.graf3x.com`.
 
 | Request | From | `remote_addr` | Forwarding headers seen |
 |---|---|---|---|
-| A: `https://fcfg-echo.int.graf3x.com/` (run 1) | navistudio | | |
-| A (run 2) | navistudio | | |
-| A (run 3) | navistudio | | |
-| A | lainskylake | | |
-| A, after `restart_app` | navistudio | | |
-| B: `http://<mini LAN address>:20900/` | | | |
-| B with a forged `X-Forwarded-For` | | | |
-| C: `http://<mini-tailnet-ip>:20900/` | navistudio | (expect no connection) | |
+| A: `https://fcfg-echo.int.graf3x.com/` (run 1) | navistudio | `<edge-addr>` | the five above |
+| A (run 2) | navistudio | `<edge-addr>` | the same |
+| A (run 3) | navistudio | `<edge-addr>` | the same |
+| A | lainskylake | `<edge-addr>` | the same |
+| A, after `restart_app` | navistudio | `<edge-addr>` | the same (`container_started` changed) |
+| B: `http://<mini-lan-ip>:20900/` | navistudio | `<navistudio-lan-ip>` | none (`Host: <mini-lan-ip>:20900`) |
+| B with a forged `X-Forwarded-For` | navistudio | `<navistudio-lan-ip>` | `X-Forwarded-For` exactly as the client sent it |
+| C: `http://<mini-tailnet-ip>:20900/` | navistudio | no connection (`000`) | n/a |
 
-Fence result (works with E = …, or off because …):
+Fence result: **works, with E = `<edge-addr>`.** Every edge request had that one `remote_addr`, the raw-port request had a different one, and a forged header did not change it.
+
+- `<edge-addr>` is the NAS's own address on mini's LAN (`<lan-b>/24`). Forgejo answers on port 443 at that address, so it is the machine that runs the edge. The edge reaches mini's raw port over that LAN.
+- `<navistudio-lan-ip>` is navistudio's own address on `<lan-a>/24`: a raw-port request arrives with the caller's real LAN address.
+- `X-Forwarded-For` is useless to the hub. Through the edge it is always `<docker-gateway>`, a Docker bridge address on the NAS, whichever host called. On the raw port it is whatever the client sends. The hub cannot learn the calling host's address from any header; it has only the host name in the request body.
+- `<edge-addr>` is an ordinary LAN address of the NAS. If it changes, a fenced hub refuses every request until `FCFG_EDGE_ADDR` is updated. Give it a fixed lease before M4.
+- Seen in passing: from navistudio the edge also answers on `<edge-addr>:443` (Forgejo's API replied there for `git.int.graf3x.com`). The earlier measurement said the NAS refuses that name on its `<lan-a>/24` address; on its `<lan-b>/24` address it does not. Not tested from a machine that is off the tailnet.
 
 | Rotation step | `sha256_8` | `container_started` |
 |---|---|---|
+| 0. Key requested, not approved (2026-12-06) | `"set": false` | 2026-12-07T02:23:59Z |
 | 1. Before | | |
 | 2. Owner set a new value, no other action | | |
 | 3. After `restart_app` | | |
@@ -74,7 +83,7 @@ Fence result (works with E = …, or off because …):
 
 A new value for a Fleet key reaches a running app after:
 
-Bundle changes Fleet required, if any:
+Bundle changes Fleet required, if any: none. The bundle in `spikes/s1/` deployed as written, with the key request still open (the variable is empty until the owner approves).
 
 ## S2 · Scheduled task instead of a daemon
 

@@ -70,7 +70,8 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
                 _ => new TargetResult(rm.Id, TargetStatus.Skipped, $"unknown kind {rm.Kind}"),
             });
             results.Add(r);
-            if (rm.Recorded.Validate == T3SettingsValidator.Name && r.Message == MergeApplier.KeysRemoved)
+            bool changed = r.Message == MergeApplier.KeysRemoved || (rm.Kind == TargetIds.File && r is { Status: TargetStatus.Removed, Message: null });
+            if (changed && (rm.Recorded.Validate == T3SettingsValidator.Name || IsT3Settings(rm.Dest)))
                 AddPending(pending, T3RestartPending);
         }
 
@@ -89,7 +90,7 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
                 })
                 : new TargetResult(t.Id, TargetStatus.Skipped, t.NotApplicable);
             results.Add(r);
-            if (t is MergeTarget { Validate: T3SettingsValidator.Name }
+            if ((t is MergeTarget { Validate: T3SettingsValidator.Name } || IsT3Settings(DestOf(t)))
                 && r.Status is TargetStatus.Created or TargetStatus.Updated)
                 AddPending(pending, T3RestartPending);
             if (old is not null)
@@ -108,6 +109,9 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
         if (!dryRun) StateStore.Save(host, next);
         return new ApplyReport(dryRun, results, pending, plan.SecretNames);
     }
+
+    private bool IsT3Settings(string? dest) =>
+        dest is not null && host.PathComparer.Equals(dest, host.Expand(T3SettingsValidator.SettingsFile));
 
     private static string? DestOf(TargetPlan t) => t switch
     {

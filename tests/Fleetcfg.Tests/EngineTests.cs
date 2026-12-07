@@ -259,4 +259,21 @@ public class EngineTests
         Assert.Equal(before, box.ReadHomeBytes(".t3/userdata/settings.json"));
         Assert.Equal(["file:~/.t3/userdata/settings.json"], StateStore.Load(box.Host()).Targets.Keys);
     }
+
+    [Fact]
+    public void Any_write_that_changes_t3_settings_adds_restart_pending()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("dark.json", """{ "theme": "dark" }""");
+        box.RepoFile("light.json", """{ "theme": "light" }""");
+        box.RepoFile("fleetcfg.jsonc", """{ "agent": {}, "merges": [ { "file": "~/.t3/userdata/settings.json", "fragment": "dark.json", "validate": "t3-settings" } ] }""");
+        MakeEngine(box).Apply(box.Repo, dryRun: false);
+        box.RepoFile("fleetcfg.jsonc", """{ "agent": {}, "files": [ { "src": "light.json", "dest": "~/.t3/userdata/settings.json" } ] }""");
+
+        ApplyReport report = MakeEngine(box).Apply(box.Repo, dryRun: false);
+
+        Assert.Equal("""{ "theme": "light" }""", box.ReadHome(".t3/userdata/settings.json"));
+        Assert.Equal([Engine.T3RestartPending], report.Pending);
+        Assert.Equal([Engine.T3RestartPending], StateStore.Load(box.Host()).Pending);
+    }
 }

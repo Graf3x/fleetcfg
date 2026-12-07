@@ -9,6 +9,9 @@ public static partial class T3SettingsValidator
 {
     public const string Name = "t3-settings";
 
+    /// <summary>T3's settings file. Any write that changes it needs a T3 restart, whatever kind of target made it.</summary>
+    public const string SettingsFile = "~/.t3/userdata/settings.json";
+
     private static readonly string[] Reserved = ["t3-code", "t3-code-direct"];
 
     /// <summary>

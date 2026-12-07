@@ -110,3 +110,16 @@ All seven R9 fixes were confirmed: each original reproduction now passes, and ea
 | R12c | NIT 3: a dropped download's plain IOException escapes `Prepare` with exit 5 and no note | Fix, it's cheap: wrap it as a retryable `ReleaseException`. |
 | R12d | NIT 1: the trial limit is a fixed 2 minutes | Deferred to M5. Revisit when ensures run inside the trial; hub sync in M4 is fast. |
 | — | NIT 2 (the install scripts fetch `releases/latest`), NIT 4 (leftover `.retired`/`.older` files) | Skip. Releases are only marked latest after CI passes, and the first run moves the host to the pin anyway. |
+
+## Rulings on fable's M4 review (`6cf07bb`)
+
+| # | Finding | Ruling |
+|---|---|---|
+| R13a | BLOCKING B1: when the hub omits a requested name, the secret is silently revoked and the row stays green | Fix. This supersedes plan 4.2's revoke-on-omission. When a valid reply lacks a requested name, the agent keeps the existing assignment and adds `secret delivery failed: NAME` to pending and to RunNote. It revokes a name only when the plan no longer references it. The hub records which requested names it could not serve and paints that row red on the same post. |
+| R13b | BLOCKING B2: on the first Fleet deploy the hub crash-loops because `./data` isn't writable by UID 1654 | Fix the simplest way: remove `USER $APP_UID` from the hub Dockerfile so the container runs as root. Container root on a tailnet-only box is acceptable. Add a fresh bind mount to the CI hub smoke test and remove the chown step from the runbook. |
+| R13c | BLOCKING B3: a renamed or retired host stays red for ever | Fix. Drop rows not seen for 7 days, both at load and on each `Receive`. |
+| R13d | BLOCKING B4: after a hub restart, a stale `hub unavailable` note is replayed and paints the row red | Fix. The agent doesn't replay that note: a post that arrives proves the hub is up. |
+| R13e | NIT 1: an unknown charset in a 200 reply exits 70 | Promoted, because it's class (b). `HubClient.Sync` maps any exception to the hub-unavailable path (below 70). |
+| R13f | NIT 5: a zero-length or corrupt `status.json` crash-loops the hub | Promoted, because a power loss on mini makes it realistic. Treat an unreadable file as empty, keep the bad copy as `status.json.bad`, and fsync on save. |
+| R13g | NIT 2: `publish` doesn't depend on `hub-image` | Fix, it's cheap. The release only publishes once the hub image is built and pushed. |
+| — | NITs 3 and 4, and the remaining NIT 5 items | Skip for now. |

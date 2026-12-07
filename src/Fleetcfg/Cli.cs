@@ -29,6 +29,8 @@ public sealed record CliServices(
     IToolProbe Probe)
 {
     public Uri? Repository { get; init; }
+    internal HubClient Broker { get; init; } = HubClient.Default;
+    internal Func<HostContext, DateTimeOffset?> LauncherStart { get; init; } = LauncherClock.Start;
     internal Uri ReleaseBase { get; init; } = ReleaseUpdate.GitHub;
     internal TimeSpan TrialTimeout { get; init; } = TimeSpan.FromMinutes(2);
     public static CliServices Default { get; } = new(HostContext.Detect, TimeProvider.System, new ProcessToolProbe());

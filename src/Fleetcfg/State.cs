@@ -39,6 +39,9 @@ public sealed class State
     public string? PreviousGoodSha { get; set; }
     public string? AttemptedSha { get; set; }
     public string? RunNote { get; set; }
+    public List<string> OwnedEnvNames { get; set; } = [];
+    public DateTimeOffset? RestartInputChangedAt { get; set; }
+    public DateTimeOffset? ObservedEnvWrite { get; set; }
     public string? FailedPin { get; set; }
     // Only runs of this exact version can consume its previous image for rollback.
     public string? TrialVersion { get; set; }

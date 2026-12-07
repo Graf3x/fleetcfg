@@ -37,7 +37,10 @@ public sealed record Plan(
     IReadOnlyList<TargetPlan> Targets,
     IReadOnlyList<Removal> Removals,
     IReadOnlyList<string> SecretNames,
-    ToolResolver Tools);
+    ToolResolver Tools)
+{
+    internal bool SecretDeliveryReady { get; init; } = true;
+}
 
 public static class TargetIds
 {
@@ -72,7 +75,7 @@ public static class Planner
         // One comparison policy for ids, destinations and state keys: ignore case on Windows, exact on Linux.
         StringComparer paths = host.PathComparer;
         var declared = new HashSet<string>(paths);
-        var secretNames = new SortedSet<string>(StringComparer.Ordinal);
+
 
         void AddTarget(TargetPlan t, string where)
         {
@@ -130,7 +133,7 @@ public static class Planner
             errors.AddRange(SecretScan.Check(fragment, mg.Fragment, allowReferences: isT3));
             var target = new MergeTarget(TargetIds.Make(TargetIds.Merge, dest), when.WhyNot(mg.When), host.Expand(dest), fragment, mg.Validate);
             AddTarget(target, where);
-            if (target.Applies && isT3) secretNames.UnionWith(SecretScan.ReferencedNames(fragment));
+
         }
 
         if (m.Skills is { } skills)
@@ -162,7 +165,31 @@ public static class Planner
             })
             .ToList();
 
-        return new Plan(repoDir, m, roles, targets, removals, secretNames.ToList(), tools);
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        bool deliver = true;
+        foreach (var target in targets.OfType<MergeTarget>().Where(t => t.Applies && t.Refusal is null &&
+                     t.Validate == T3SettingsValidator.Name && t.Fragment["mcpServers"] is JsonObject))
+        {
+            var servers = (JsonObject)target.Fragment["mcpServers"]!;
+            // Validate the selected declarations before authorizing a broker request.
+            var problems = T3SettingsValidator.Validate(target.Fragment, servers.Select(s => s.Key));
+            if (problems.Count > 0)
+            {
+                // M1 reports this target's refusal and continues applying independent targets.
+                deliver = false;
+                continue;
+            }
+            foreach (var server in servers)
+            {
+                var transport = (JsonObject)server.Value!["transport"]!;
+                string entries = (string?)transport["type"] == "http" ? "headers" : "env";
+                foreach (var entry in transport[entries] as JsonArray ?? [])
+                    names.UnionWith(SecretScan.ReferencedNames(entry!["value"]!));
+                if (transport["oauth"] is JsonObject oauth && oauth["clientSecret"] is { } secret)
+                    names.UnionWith(SecretScan.ReferencedNames(secret));
+            }
+        }
+        return new Plan(repoDir, m, roles, targets, removals, names.ToList(), tools) { SecretDeliveryReady = deliver };
     }
 
     private static void PlanSkills(string repoDir, SkillsSpec skills, IReadOnlyList<string> roles, HostContext host,

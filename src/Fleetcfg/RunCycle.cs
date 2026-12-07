@@ -108,6 +108,7 @@ internal static class RunCycle
         try
         {
             var plan = engine.Plan(snapshot.Directory, state);
+            var delivery = services.Broker.Sync(host, plan, state, snapshot).GetAwaiter().GetResult();
             var report = engine.Apply(plan, state, dryRun: false, commit: snapshot.Sha);
             state = StateStore.Load(host);
             if (report.Ok && snapshot.Sha != state.LastGoodSha)
@@ -117,7 +118,33 @@ internal static class RunCycle
             }
             state.RunNote = snapshot.Stale ? "stale: using last-good snapshot" : report.Ok ? "applied" : "target errors";
             SnapshotCache.Prune(Path.Combine(host.StateDir, "repo"), snapshot.Sha, report.Ok ? state.PreviousGoodSha : state.LastGoodSha);
-            Cli.Print(report, host, stdout);
+            string? issue = delivery.Problem;
+            bool t3Refused = report.Results.Any(r => r.Status is TargetStatus.Failed or TargetStatus.Refused &&
+                host.PathComparer.Equals(r.Id.Split(':', 2).Last(), T3SettingsValidator.SettingsFile));
+            if (t3Refused) issue = "T3 settings unavailable";
+            else if (delivery.Values is { } values)
+            {
+                try { ServiceEnvironment.Merge(host, state, values); }
+                catch (DeliveryException e) { issue = e.Message; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { issue = "service.env unavailable"; }
+            }
+            var now = services.Clock.GetUtcNow();
+            DateTimeOffset? changed = report.Pending.Contains(Engine.T3RestartPending) ? now : null;
+            string envPath = host.Expand("~/.t3/service.env");
+            if (File.Exists(envPath))
+            {
+                DateTimeOffset written = File.GetLastWriteTimeUtc(envPath);
+                if (written != state.ObservedEnvWrite && (changed is null || written > changed)) changed = written;
+                state.ObservedEnvWrite = written;
+            }
+            ServiceEnvironment.RestartPending(state, changed, now,
+                changed is not null || state.RestartInputChangedAt is not null ? services.LauncherStart(host) : null);
+            if (issue is not null)
+            {
+                state.Pending.Add(issue == "hub unavailable" ? issue : "secret delivery failed");
+                state.RunNote += "; " + issue;
+            }
+            Cli.Print(report with { Pending = state.Pending }, host, stdout);
             return report.Ok ? ExitCodes.Ok : ExitCodes.TargetErrors;
         }
         catch (SchemaTooNewException e) { state.RunNote = e.Message; return ExitCodes.NeedsUpgrade; }

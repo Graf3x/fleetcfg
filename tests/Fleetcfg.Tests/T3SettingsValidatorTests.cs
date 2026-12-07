@@ -107,4 +107,29 @@ public class T3SettingsValidatorTests
         string json = """{ "mcpServers": { "a": { "transport": { "type": "http", "url": "u", "oauth": { "clientSecret": "plain" } } } } }""";
         Assert.Contains(Check(json, "a"), e => e.Contains("clientSecret"));
     }
+
+    [Theory]
+    [InlineData("""[42]""")]
+    [InlineData("""["-y", null]""")]
+    [InlineData("""[["nested"]]""")]
+    public void Every_stdio_arg_must_be_a_string(string args)
+    {
+        string json = GoodStdio.Replace("""["-y", "server"]""", args);
+        Assert.Contains(Check(json, "fs"), e => e.Contains("transport.args"));
+    }
+
+    [Theory]
+    [InlineData("${CLIENT_SECRET}", true)]
+    [InlineData("${env:CLIENT_SECRET}", true)]
+    [InlineData("x${CLIENT_SECRET}", false)]
+    [InlineData("${A}${B}", false)]
+    [InlineData("${CLIENT_SECRET} ", false)]
+    public void Client_secret_must_be_exactly_one_reference(string secret, bool valid)
+    {
+        string json = """
+            { "mcpServers": { "gh": { "transport": { "type": "http", "url": "https://x/mcp",
+              "oauth": { "clientId": "id", "clientSecret": "SECRET" } } } } }
+            """.Replace("SECRET", secret);
+        Assert.Equal(valid, !Check(json, "gh").Any(e => e.Contains("clientSecret")));
+    }
 }

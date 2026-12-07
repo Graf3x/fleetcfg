@@ -39,6 +39,8 @@ public static partial class T3SettingsValidator
                 case "stdio":
                     if (string.IsNullOrEmpty(Str(t["command"]))) errors.Add($"{at}.transport.command: required for stdio");
                     if (t["args"] is not null and not JsonArray) errors.Add($"{at}.transport.args: must be an array");
+                    else if (t["args"] is JsonArray args && args.Any(a => a is not JsonValue v || v.GetValueKind() != JsonValueKind.String))
+                        errors.Add($"{at}.transport.args: every arg must be a string");
                     CheckEntries(t["env"], $"{at}.transport.env", errors);
                     break;
                 case "http":
@@ -49,14 +51,18 @@ public static partial class T3SettingsValidator
                     errors.Add($"{at}.transport.type: must be \"stdio\" or \"http\"");
                     break;
             }
-            if (t["oauth"] is JsonObject oauth && oauth["clientSecret"] is { } secret && !IsReference(Str(secret)))
-                errors.Add($"{at}.transport.oauth.clientSecret: must be a ${{NAME}} reference");
+            if (t["oauth"] is JsonObject oauth && oauth["clientSecret"] is { } secret && !IsWholeReference(Str(secret)))
+                errors.Add($"{at}.transport.oauth.clientSecret: must be exactly one ${{NAME}} reference, with no other text (R1)");
         }
         return errors;
     }
 
     /// <summary>True if the value contains at least one ${NAME}, ${env:NAME} or ${NAME:-default} reference.</summary>
     public static bool IsReference(string? value) => value is not null && SecretScan.ReferenceRx().IsMatch(value);
+
+    /// <summary>True if the whole value is one reference: "${NAME}" passes, "x${NAME}" and "${A}${B}" don't.</summary>
+    private static bool IsWholeReference(string? value) =>
+        value is not null && SecretScan.ReferenceRx().Match(value) is { Success: true } m && m.Index == 0 && m.Length == value.Length;
 
     private static void CheckEntries(JsonNode? node, string at, List<string> errors)
     {

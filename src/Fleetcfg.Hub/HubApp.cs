@@ -37,12 +37,13 @@ public static class HubApp
                 request.Results.Any(r => r is null || !SyncFields.IsOutcome(r.Outcome) || string.IsNullOrEmpty(r.Target)) ||
                 request.Names.Any(n => !SyncFields.IsName(n))) return Results.BadRequest();
 
-            store.Receive(request);
+
             var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var name in request.Names)
             {
                 if (builder.Configuration["FCFG_SECRET_" + name] is { Length: > 0 } value) secrets[name] = value;
             }
+            store.Receive(request, request.Names.Except(secrets.Keys, StringComparer.Ordinal));
             return Results.Json(new SyncReply(secrets), SyncJson.Default.SyncReply);
         });
         app.MapGet("/", () => Results.Content(store.Page(), "text/html; charset=utf-8"));

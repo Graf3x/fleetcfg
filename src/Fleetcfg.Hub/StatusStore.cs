@@ -28,7 +28,7 @@ internal sealed class StatusStore
         Save(rows); // Verify the bind mount supports atomic replacement before reporting healthy.
     }
 
-    public void Receive(SyncRequest request)
+    public void Receive(SyncRequest request, IEnumerable<string> missingNames)
     {
         lock (gate)
         {
@@ -38,7 +38,8 @@ internal sealed class StatusStore
                 UnmetTwice(request.Version, request.DesiredVersion, prior.Version, prior.DesiredVersion));
             var row = new StatusRow(clock.GetUtcNow(), request.Os, request.Version, request.Commit,
                 request.DesiredCommit, request.DesiredVersion, request.Results.Count(r => r.Outcome is "refused" or "failed"),
-                request.Results.Length, request.Pending.Where(SyncFields.IsPending).Distinct().ToArray(), repeated);
+                request.Results.Length, request.Pending.Where(SyncFields.IsPending)
+                    .Concat(missingNames.Select(n => SyncFields.MissingSecretPrefix + n)).Distinct().ToArray(), repeated);
             var updated = new Dictionary<string, StatusRow>(rows) { [request.Host] = row };
             Save(updated);
             rows[request.Host] = row;
@@ -76,7 +77,8 @@ internal sealed class StatusStore
                 if (r.DesiredVersion is null) notes.Add("desired version unknown");
                 if (mismatch) notes.Add(r.Repeated ? "still out of date" : "update pending");
                 notes.Add($"{r.Errors} errors / {r.Total} targets");
-                bool error = overdue || r.Repeated || r.Errors > 0 || r.Pending.Any(s => s is "secret delivery failed" or "hub unavailable");
+                bool error = overdue || r.Repeated || r.Errors > 0 || r.Pending.Any(s =>
+                    s is "secret delivery failed" or "hub unavailable" || s.StartsWith(SyncFields.MissingSecretPrefix, StringComparison.Ordinal));
                 html.Append(error ? "<tr class=\"error\">" : "<tr>");
                 foreach (string cell in new[] { host, r.Os, r.Seen.UtcDateTime.ToString("u"), r.Version,
                              r.Commit ?? "unknown", string.Join(", ", notes) })

@@ -12,6 +12,8 @@ internal static class SyncFields
     public static bool IsName(string? text) => text is { Length: > 0 and <= 128 } &&
         (char.IsAsciiLetter(text[0]) || text[0] == '_') && text.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
+    internal const string MissingSecretPrefix = "secret delivery failed: ";
+
     public static bool IsOutcome(string? value) =>
         value is "unchanged" or "created" or "updated" or "removed" or "skipped" or "refused" or "failed";
     public static bool IsPending(string? value) =>

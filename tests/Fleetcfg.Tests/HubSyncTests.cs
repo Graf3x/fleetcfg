@@ -47,6 +47,12 @@ public class HubSyncTests
         string diagnostics = File.ReadAllText(path) + await client.GetStringAsync("/", TestContext.Current.CancellationToken);
         Assert.DoesNotContain("canary", diagnostics);
         Assert.DoesNotContain("EXPORTED", diagnostics);
+        foreach (string name in new[] { "UNDECLARED", "EMPTY" })
+        {
+            Assert.Contains("secret delivery failed: " + name, File.ReadAllText(path));
+            Assert.Contains("secret delivery failed: " + name, await client.GetStringAsync("/", TestContext.Current.CancellationToken));
+        }
+        Assert.Contains("class=\"error\"", await client.GetStringAsync("/", TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.BadRequest, (await Post(client, "{}")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Post(client, "{")).StatusCode);
     }

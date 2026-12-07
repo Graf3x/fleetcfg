@@ -144,10 +144,17 @@ internal static class RunCycle
             string? issue = delivery.Problem;
             bool t3Refused = report.Results.Any(r => r.Status is TargetStatus.Failed or TargetStatus.Refused &&
                 host.PathComparer.Equals(r.Id.Split(':', 2).Last(), T3SettingsValidator.SettingsFile));
+            string[] missing = delivery.Values is null ? [] : plan.SecretNames.Except(delivery.Values.Keys, StringComparer.Ordinal).ToArray();
+            foreach (string name in missing)
+            {
+                var note = Wire.SyncFields.MissingSecretPrefix + name;
+                state.Pending.Add(note);
+                state.RunNote += "; " + note;
+            }
             if (t3Refused) issue = "T3 settings unavailable";
             else if (delivery.Values is { } values)
             {
-                try { ServiceEnvironment.Merge(host, state, values); }
+                try { ServiceEnvironment.Merge(host, state, values, missing); }
                 catch (DeliveryException e) { issue = e.Message; }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { issue = "service.env unavailable"; }
             }

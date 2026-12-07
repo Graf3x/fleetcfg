@@ -10,12 +10,13 @@ public class StatusStoreTests
         using var box = new Sandbox();
         var clock = new FixedClock(DateTimeOffset.UtcNow);
         string path = box.HomePath("data/status.json");
+        string served = HubSyncTests.Body.Replace("\"EXPORTED\",\"UNDECLARED\",\"EMPTY\"", "\"EXPORTED\"");
         await using (var app = HubSyncTests.Build(path, clock))
         {
             await app.StartAsync(TestContext.Current.CancellationToken);
             using var client = app.GetTestClient();
             await Task.WhenAll(Enumerable.Range(0, 12).Select(i => HubSyncTests.Post(client,
-                HubSyncTests.Body.Replace("mini", "node-" + i))));
+                served.Replace("mini", "node-" + i))));
             Assert.DoesNotContain("class=\"error\"", await client.GetStringAsync("/", TestContext.Current.CancellationToken));
         }
         await using var next = HubSyncTests.Build(path, clock);
@@ -23,7 +24,7 @@ public class StatusStoreTests
         using var c = next.GetTestClient();
         string page = await c.GetStringAsync("/", TestContext.Current.CancellationToken);
         for (int i = 0; i < 12; i++) Assert.Contains($">node-{i}<", page);
-        string body = HubSyncTests.Body.Replace("mini", "node-0");
+        string body = served.Replace("mini", "node-0");
         await HubSyncTests.Post(c, body);
         Assert.Contains("class=\"error\"", await c.GetStringAsync("/", TestContext.Current.CancellationToken));
         await HubSyncTests.Post(c, body.Replace("\"b\"", "null"));

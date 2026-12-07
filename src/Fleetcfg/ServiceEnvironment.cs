@@ -33,7 +33,7 @@ internal static partial class ServiceEnvironment
         }
     }
 
-    internal static bool Merge(HostContext host, State state, Dictionary<string,string> values)
+    internal static bool Merge(HostContext host, State state, Dictionary<string,string> values, string[]? missing = null)
     {
         Validate(values);
         string path = host.Expand("~/.t3/service.env");
@@ -42,17 +42,19 @@ internal static partial class ServiceEnvironment
         string original;
         try { original = Utf8.GetString(prior); }
         catch (DecoderFallbackException) { throw new DeliveryException("unrecognized service.env encoding"); }
-        string changed = Rewrite(original, state.OwnedEnvNames, values);
+        var nextOwned = values.Keys.ToHashSet(StringComparer.Ordinal);
+        string changed = Rewrite(original, state.OwnedEnvNames, values, missing ?? [], nextOwned);
         if (changed != original) WritePrivate(path, Utf8.GetBytes(changed));
         else if (values.Count > 0 || state.OwnedEnvNames.Count > 0) EnsurePrivate(path);
-        state.OwnedEnvNames = values.Keys.Order(StringComparer.Ordinal).ToList();
+        state.OwnedEnvNames = nextOwned.Order(StringComparer.Ordinal).ToList();
         // TODO(F5, DEPENDS ON S5): add desktop user-environment delivery here only if the launcher probe requires it.
         return changed != original;
     }
 
     // Names in the ledger authorize replacements. Mark newly inserted assignments as well, so a
     // crash between the atomic file replacement and ledger save cannot orphan the assignment.
-    private static string Rewrite(string original, List<string> owned, Dictionary<string,string> values)
+    private static string Rewrite(string original, List<string> owned, Dictionary<string,string> values,
+        string[] missing, HashSet<string> nextOwned)
     {
         var output = new StringBuilder();
         int pos = 0;
@@ -115,6 +117,11 @@ internal static partial class ServiceEnvironment
             {
                 if (markerLine is not null) output.Append(markerLine);
                 output.Append(name).Append("=\"").Append(value).Append('"').Append(eol);
+            }
+            else if (missing.Contains(name, StringComparer.Ordinal))
+            {
+                output.Append(markerLine).Append(raw);
+                nextOwned.Add(name);
             }
             marked = markerLine = null;
         }

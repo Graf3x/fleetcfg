@@ -57,6 +57,40 @@ public class HubClientTests
         Assert.Equal("moved.test", handler.Requests[^1].Endpoint.Host);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingRequestedNameIsReportedWithoutRevokingItsAssignment(bool previouslyGranted)
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge();
+        var broker = new Broker();
+        using var http = new HttpClient(broker);
+        var services = new CliServices(_ => box.Host(), TimeProvider.System, new FakeProbe())
+            { Repository = forge.Repo, Broker = new HubClient(http), LauncherStart = _ => null };
+        const string manifest = """{"agent":{},"hub":"http://hub.test","merges":[{"file":"~/.t3/userdata/settings.json","fragment":"fragment","validate":"t3-settings"}]}""";
+        const string fragment = """{"mcpServers":{"test":{"transport":{"type":"http","url":"http://tool","headers":[{"name":"Auth","value":"Bearer ${CANARY}","sensitive":false}]}}}}""";
+        forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", manifest), ("s/fragment", fragment));
+        int Run() => Cli.Run(["run"], TextWriter.Null, TextWriter.Null, services);
+        if (previouslyGranted) Assert.Equal(0, Run());
+        broker.Reply = """{"secrets":{}}""";
+        Assert.Equal(0, Run());
+        var state = StateStore.Load(box.Host());
+        const string note = "secret delivery failed: CANARY";
+        Assert.Contains(note, state.Pending);
+        Assert.Contains(note, state.RunNote);
+        if (previouslyGranted)
+        {
+            Assert.Contains("CANARY=\"synthetic\"", box.ReadHome(".t3/service.env"));
+            Assert.Equal(["CANARY"], state.OwnedEnvNames);
+        }
+        else Assert.Empty(state.OwnedEnvNames);
+        broker.Reply = """{"secrets":{"CANARY":"rotated"}}""";
+        Assert.Equal(0, Run());
+        Assert.DoesNotContain(note, StateStore.Load(box.Host()).Pending);
+        Assert.Contains("CANARY=\"rotated\"", box.ReadHome(".t3/service.env"));
+    }
+
     [Fact]
     public void ScheduledOutageKeepsOwnershipAndInvalidPlanNeverContactsBroker()
     {

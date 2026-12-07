@@ -56,7 +56,7 @@ internal static class RunCycle
         {
             string? fallback = cache.IsCached(state.Commit) ? state.Commit : state.LastGoodSha;
             var snapshot = cache.FetchAsync(fallback).GetAwaiter().GetResult();
-            state.AttemptedSha = snapshot.Sha;
+            state.AttemptedSha = snapshot.Rejection?.RejectedSha ?? snapshot.Sha;
             var update = new ReleaseUpdate(Http, services.ReleaseBase);
             var staged = update.Prepare(host, snapshot, state, BuildInfo.Version).GetAwaiter().GetResult();
             if (staged is null)
@@ -66,9 +66,14 @@ internal static class RunCycle
                 code = ReleaseTrial.Activate(host, state, staged, snapshot, services.TrialTimeout);
                 state = StateStore.Load(host);
             }
+            if (snapshot.Rejection is { } rejection)
+            {
+                state.RunNote = $"{rejection.Message}; {state.RunNote}";
+                code = FetchFailed;
+            }
         }
         catch (ReleaseException e) { state.RunNote = e.Message; code = UpdateFailed; }
-        catch (SnapshotException e) { state.RunNote = e.Message; code = FetchFailed; }
+        catch (SnapshotException e) { state.AttemptedSha = e.RejectedSha; state.RunNote = e.Message; code = FetchFailed; }
         catch (ManifestException e) { state.RunNote = e.Message; code = ExitCodes.Invalid; }
 
         StateStore.Save(host, state);

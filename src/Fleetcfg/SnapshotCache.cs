@@ -5,8 +5,11 @@ using System.Text.Json;
 
 namespace Fleetcfg;
 
-internal sealed record Snapshot(string Sha, string Directory, bool Stale = false);
-internal sealed class SnapshotException(string message, Exception cause) : Exception(message, cause);
+internal sealed record Snapshot(string Sha, string Directory, bool Stale = false, SnapshotException? Rejection = null);
+internal sealed class SnapshotException(string message, Exception cause, string? rejectedSha = null) : Exception(message, cause)
+{
+    internal string? RejectedSha { get; } = rejectedSha;
+}
 
 internal sealed class SnapshotCache(HttpClient http, Uri repository, string root)
 {
@@ -37,7 +40,12 @@ internal sealed class SnapshotCache(HttpClient http, Uri repository, string root
                 {
                     var archive = new Uri(repository, repository.AbsolutePath.TrimEnd('/') + "/archive/" + sha + ".tar.gz");
                     byte[] data = await http.GetByteArrayAsync(archive, deadline.Token);
-                    await Extract(data, stage, deadline.Token);
+                    try { await Extract(data, stage, deadline.Token); }
+                    catch (Exception e) when (e is InvalidDataException or IOException or FormatException or
+                        OverflowException or ArgumentException or UnauthorizedAccessException)
+                    {
+                        throw new SnapshotException($"Archive for {sha} rejected: {e.Message}", e, sha);
+                    }
                     Directory.Move(stage, dest);
                 }
                 finally
@@ -46,6 +54,10 @@ internal sealed class SnapshotCache(HttpClient http, Uri repository, string root
                 }
             }
             return new Snapshot(sha, dest);
+        }
+        catch (SnapshotException rejection) when (IsCached(fallback) && !ct.IsCancellationRequested)
+        {
+            return new Snapshot(fallback!, Path.Combine(root, fallback!), Stale: true, Rejection: rejection);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
             ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)

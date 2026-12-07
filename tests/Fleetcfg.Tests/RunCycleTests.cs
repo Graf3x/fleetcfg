@@ -41,6 +41,45 @@ public class RunCycleTests
         Assert.Equal(appliedIsCached ? forge.Sha : good, StateStore.Load(box.Host()).Commit);
     }
 
+    [Theory]
+    [InlineData("short", "Incomplete gzip archive")]
+    [InlineData("member", "Invalid archive member path")]
+    [InlineData("manifest", "Archive lacks")]
+    public void WarmHostWithRejectedCommitReportsWhy(string fault, string reason)
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge();
+        forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", """{"agent":{},"files":[{"src":"note","dest":"~/note"}]}"""),
+            ("s/note", "applied"));
+        var output = new StringWriter();
+        var services = new CliServices(_ => box.Host(), TimeProvider.System, new FakeProbe()) { Repository = forge.Repo };
+        int Run() => Cli.Run(["run"], output, output, services);
+        string applied = forge.Sha;
+        Assert.Equal(0, Run());
+        box.HomeFile("note", "drift");
+        forge.Sha = new string('c', 40);
+        forge.Archive = fault switch
+        {
+            "short" => [1, 2, 3],
+            "member" => FixtureForge.Pack(("s/not:a-filename", "unused")),
+            _ => FixtureForge.Pack(("s/README", "missing manifest"))
+        };
+        Assert.Equal(6, Run());
+        Assert.Equal("applied", box.ReadHome("note"));
+        var state = StateStore.Load(box.Host());
+        Assert.Equal(forge.Sha, state.AttemptedSha);
+        Assert.Equal(applied, state.Commit);
+        Assert.Equal(applied, state.LastGoodSha);
+        Assert.Contains(reason, state.RunNote);
+        output.GetStringBuilder().Clear();
+        Assert.Equal(0, Cli.Run(["status"], output, output, services));
+        Assert.Contains(forge.Sha, output.ToString());
+        Assert.Contains(reason, output.ToString());
+        forge.Sha = applied;
+        Assert.Equal(0, Run());
+        Assert.DoesNotContain(reason, StateStore.Load(box.Host()).RunNote);
+    }
+
     [Fact]
     public void RepairsUnchangedAndOfflineThenRejectsInvalidRevision()
     {

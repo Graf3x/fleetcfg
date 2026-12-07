@@ -17,7 +17,7 @@ internal sealed class StatusStore
     private readonly string path;
     private readonly TimeProvider clock;
     private readonly object gate = new();
-    private readonly Dictionary<string, StatusRow> rows;
+    private Dictionary<string, StatusRow> rows;
 
     public StatusStore(string path, TimeProvider clock)
     {
@@ -25,6 +25,7 @@ internal sealed class StatusStore
         this.clock = clock;
         rows = File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllBytes(path),
             StatusJson.Default.DictionaryStringStatusRow) ?? throw new InvalidDataException("Invalid hub status file") : [];
+        DropExpired(rows, clock.GetUtcNow());
         Save(rows); // Verify the bind mount supports atomic replacement before reporting healthy.
     }
 
@@ -32,18 +33,27 @@ internal sealed class StatusStore
     {
         lock (gate)
         {
-            rows.TryGetValue(request.Host, out var prior);
+            var now = clock.GetUtcNow();
+            var updated = new Dictionary<string, StatusRow>(rows);
+            DropExpired(updated, now);
+            updated.TryGetValue(request.Host, out var prior);
             bool repeated = prior is not null && (
                 UnmetTwice(request.Commit, request.DesiredCommit, prior.Commit, prior.DesiredCommit) ||
                 UnmetTwice(request.Version, request.DesiredVersion, prior.Version, prior.DesiredVersion));
-            var row = new StatusRow(clock.GetUtcNow(), request.Os, request.Version, request.Commit,
+            updated[request.Host] = new StatusRow(now, request.Os, request.Version, request.Commit,
                 request.DesiredCommit, request.DesiredVersion, request.Results.Count(r => r.Outcome is "refused" or "failed"),
                 request.Results.Length, request.Pending.Where(SyncFields.IsPending)
                     .Concat(missingNames.Select(n => SyncFields.MissingSecretPrefix + n)).Distinct().ToArray(), repeated);
-            var updated = new Dictionary<string, StatusRow>(rows) { [request.Host] = row };
             Save(updated);
-            rows[request.Host] = row;
+            rows = updated;
         }
+    }
+
+    private static void DropExpired(Dictionary<string, StatusRow> snapshot, DateTimeOffset now)
+    {
+        var cutoff = now.AddDays(-7);
+        foreach (var (host, row) in snapshot)
+            if (row.Seen <= cutoff) snapshot.Remove(host);
     }
 
     private void Save(Dictionary<string, StatusRow> snapshot)

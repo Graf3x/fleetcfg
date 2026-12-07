@@ -4,6 +4,39 @@ namespace Fleetcfg.Tests;
 
 public class StatusStoreTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetiredRowsExpireOnLoadAndOnReceipt(bool restart)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var box = new Sandbox();
+        var clock = new FixedClock(DateTimeOffset.UtcNow);
+        string path = box.HomePath("data/status.json");
+        await using var first = HubSyncTests.Build(path, clock);
+        await first.StartAsync(ct);
+        using var original = first.GetTestClient();
+        using var old = await HubSyncTests.Post(original, HubSyncTests.Body.Replace("mini", "retired"));
+        old.EnsureSuccessStatusCode();
+        clock.Now += TimeSpan.FromDays(1);
+        using var active = await HubSyncTests.Post(original, HubSyncTests.Body.Replace("mini", "active"));
+        active.EnsureSuccessStatusCode();
+        clock.Now += TimeSpan.FromDays(6);
+        if (restart) await first.StopAsync(ct);
+        await using var second = restart ? HubSyncTests.Build(path, clock) : null;
+        if (second is not null) await second.StartAsync(ct);
+        else
+        {
+            using var renamed = await HubSyncTests.Post(original, HubSyncTests.Body.Replace("mini", "renamed"));
+            renamed.EnsureSuccessStatusCode();
+        }
+        using var client = (second ?? first).GetTestClient();
+        string page = await client.GetStringAsync("/", ct);
+        Assert.DoesNotContain(">retired<", page);
+        Assert.DoesNotContain("retired", File.ReadAllText(path));
+        Assert.Contains(">active<", page);
+    }
+
     [Fact]
     public async Task RowsPersistAndCompareSuccessiveKnownExpectationsAndReceiptTimes()
     {

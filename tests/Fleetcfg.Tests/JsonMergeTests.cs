@@ -129,6 +129,9 @@ public class JsonMergeTests
     [InlineData("""{ "": 1 }""")]
     [InlineData("""{ "permissions": { "": "x" } }""")]
     [InlineData("""{ "mcpServers": { "": { "transport": {} } } }""")]
+    [InlineData("""{ "rows": [ { "": 1 } ] }""")]
+    [InlineData("""{ "rows": [ [ { "a": { "": 1 } } ] ] }""")]
+    [InlineData("""{ "mcpServers": { "fs": { "transport": { "": "x" } } } }""")]
     public void An_empty_member_name_is_rejected(string fragment) =>
         Assert.Throws<JsonException>(() => JsonMerge.Leaves(Obj(fragment)));
 }

@@ -161,6 +161,7 @@ public class CliTests
     [Theory]
     [InlineData("""{ "a": 1, "a": 2 }""")]
     [InlineData("""{ "": 1 }""")]
+    [InlineData("""{ "rows": [ { "": 1 } ] }""")]
     public void A_bad_member_name_in_a_fragment_is_a_config_error_and_nothing_is_written(string fragment)
     {
         using var box = new Sandbox();

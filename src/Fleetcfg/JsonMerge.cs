@@ -93,14 +93,33 @@ public static class JsonMerge
             if (key.Length == 0)
                 throw new JsonException($"{ptr}: empty member names are not supported");
             if (ownedWhole)
-                leaves.Add((ptr, value));
+                leaves.Add((ptr, CheckNames(value, ptr)));
             else if (key == "mcpServers" && value is not JsonObject)
                 throw new JsonException($"{ptr} must be an object of named servers");
             else if (value is not JsonObject child)
-                leaves.Add((ptr, value));
+                leaves.Add((ptr, CheckNames(value, ptr)));
             else if (child.Count > 0)
                 Collect(child, ptr, ownedWhole: key == "mcpServers", leaves);
         }
+    }
+
+    /// <summary>Rejects an empty member name anywhere inside a leaf value (array elements, wholly owned objects).</summary>
+    private static JsonNode? CheckNames(JsonNode? node, string ptr)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                foreach ((string key, JsonNode? v) in o)
+                {
+                    if (key.Length == 0) throw new JsonException($"{ptr}/: empty member names are not supported");
+                    CheckNames(v, ptr + "/" + Escape(key));
+                }
+                break;
+            case JsonArray a:
+                for (int i = 0; i < a.Count; i++) CheckNames(a[i], $"{ptr}/{i}");
+                break;
+        }
+        return node;
     }
 
     /// <summary>The top-level member a pointer lives under: "/permissions/allow" gives "permissions".</summary>

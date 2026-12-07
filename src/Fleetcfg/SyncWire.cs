@@ -17,7 +17,7 @@ internal static class SyncFields
     public static bool IsOutcome(string? value) =>
         value is "unchanged" or "created" or "updated" or "removed" or "skipped" or "refused" or "failed";
     public static bool IsPending(string? value) =>
-        value is "t3: restart pending" or "stale" or "hub unavailable" or "secret delivery failed";
+        value is "t3: restart pending" or "stale" or "secret delivery failed";
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, RespectNullableAnnotations = true,

@@ -109,8 +109,11 @@ public class HubClientTests
         Assert.Equal("desired", box.ReadHome("managed"));
         Assert.Equal("OLD=\"unchanged\"\n", File.ReadAllText(path));
         Assert.Equal(["OLD"], StateStore.Load(box.Host()).OwnedEnvNames);
+        Assert.Contains("hub unavailable", StateStore.Load(box.Host()).Pending);
         broker.Reply = """{"secrets":{}}""";
         Assert.Equal(0, Run());
+        Assert.DoesNotContain("hub unavailable", broker.Requests[^1].Body);
+        Assert.DoesNotContain("hub unavailable", StateStore.Load(box.Host()).Pending);
         Assert.Equal("", File.ReadAllText(path));
         forge.Sha = new string('c',40);
         forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", """{"agent":{},"hub":"http://hub.test","files":[{"src":"missing","dest":"~/other"}]}"""));

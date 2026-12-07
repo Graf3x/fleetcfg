@@ -4,14 +4,44 @@ internal static class RunCycle
 {
     private static readonly HttpClient Http = new();
     private const int FetchFailed = 6;
+    private const int UpdateFailed = 7;
 
     public static int Run(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)
     {
-        if (args.Length != 0) { stderr.WriteLine(Cli.Usage); return ExitCodes.Invalid; }
         var host = services.DetectHost(null);
+        if (args is ["--trial", "--from-dir", var directory])
+            return Trial(host, directory, stdout, stderr, services);
+        if (args.Length != 0) { stderr.WriteLine(Cli.Usage); return ExitCodes.Invalid; }
         using var held = RunLock.TryAcquire(host);
         if (held is null) { stdout.WriteLine("run skipped: another run holds the lock"); return ExitCodes.Ok; }
 
+        var state = StateStore.Load(host);
+        if (!ReleaseTrial.BeginAttempt(host, state))
+        {
+            stderr.WriteLine(state.RunNote);
+            return ExitCodes.Internal;
+        }
+
+        bool tracked = state.TrialVersion == BuildInfo.Version;
+        int code = ExitCodes.Internal;
+        try
+        {
+            code = Scheduled(host, state, stdout, stderr, services);
+            return code;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            code = ExitCodes.HostIo;
+            throw; // Cli reports the failure.
+        }
+        finally
+        {
+            if (tracked) ReleaseTrial.FinishAttempt(host, code);
+        }
+    }
+
+    private static int Scheduled(HostContext host, State state, TextWriter stdout, TextWriter stderr, CliServices services)
+    {
         var repo = services.Repository;
         if (repo is null && (!Uri.TryCreate(Environment.GetEnvironmentVariable("FCFG_REPO") ?? SnapshotCache.DefaultRepository,
                 UriKind.Absolute, out repo) || repo.Scheme is not ("https" or "http")))
@@ -20,29 +50,24 @@ internal static class RunCycle
             return ExitCodes.Invalid;
         }
         var cache = new SnapshotCache(Http, repo, Path.Combine(host.StateDir, "repo"));
-        var state = StateStore.Load(host);
         state.AttemptedSha = null;
         int code;
         try
         {
             var snapshot = cache.FetchAsync(state.LastGoodSha).GetAwaiter().GetResult();
             state.AttemptedSha = snapshot.Sha;
-            var engine = new Engine(host, services.Clock, services.Probe);
-            var plan = engine.Plan(snapshot.Directory, state);
-            var report = engine.Apply(plan, state, dryRun: false, commit: snapshot.Sha);
-            state = StateStore.Load(host);
-            if (report.Ok && snapshot.Sha != state.LastGoodSha)
+            var update = new ReleaseUpdate(Http, services.ReleaseBase);
+            var staged = update.Prepare(host, snapshot, state, BuildInfo.Version).GetAwaiter().GetResult();
+            if (staged is null)
+                code = ApplySnapshot(host, ref state, snapshot, stdout, services);
+            else
             {
-                state.PreviousGoodSha = state.LastGoodSha;
-                state.LastGoodSha = snapshot.Sha;
+                code = ReleaseTrial.Activate(host, state, staged, snapshot, services.TrialTimeout);
+                state = StateStore.Load(host);
             }
-            state.RunNote = snapshot.Stale ? "stale: using last-good snapshot" : report.Ok ? "applied" : "target errors";
-            cache.Prune(snapshot.Sha, report.Ok ? state.PreviousGoodSha : state.LastGoodSha);
-            Cli.Print(report, host, stdout);
-            code = report.Ok ? ExitCodes.Ok : ExitCodes.TargetErrors;
         }
+        catch (ReleaseException e) { state.RunNote = e.Message; code = UpdateFailed; }
         catch (SnapshotException e) { state.RunNote = e.Message; code = FetchFailed; }
-        catch (SchemaTooNewException e) { state.RunNote = e.Message; code = ExitCodes.NeedsUpgrade; }
         catch (ManifestException e) { state.RunNote = e.Message; code = ExitCodes.Invalid; }
 
         StateStore.Save(host, state);
@@ -53,6 +78,50 @@ internal static class RunCycle
             File.Move(log, log + ".1", overwrite: true);
         File.AppendAllText(log, summary + Environment.NewLine);
         return code;
+    }
+
+    private static int Trial(HostContext host, string directory, TextWriter stdout, TextWriter stderr, CliServices services)
+    {
+        var state = StateStore.Load(host);
+        var sha = state.AttemptedSha;
+        if (!state.TrialPending || !SnapshotCache.IsSha(sha) ||
+            !host.PathComparer.Equals(Path.GetFullPath(directory), Path.Combine(host.StateDir, "repo", sha!)))
+        {
+            stderr.WriteLine("No pending trial for this snapshot");
+            return ExitCodes.Invalid;
+        }
+        if (state.TrialVersion != BuildInfo.Version)
+        {
+            stderr.WriteLine($"Expected trial version {state.TrialVersion}, running {BuildInfo.Version}");
+            return ExitCodes.Internal;
+        }
+
+        // The supervising process owns the lock and has already fetched and verified this snapshot.
+        int code = ApplySnapshot(host, ref state, new Snapshot(sha!, directory), stdout, services);
+        StateStore.Save(host, state);
+        return code;
+    }
+
+    private static int ApplySnapshot(HostContext host, ref State state, Snapshot snapshot, TextWriter stdout, CliServices services)
+    {
+        var engine = new Engine(host, services.Clock, services.Probe);
+        try
+        {
+            var plan = engine.Plan(snapshot.Directory, state);
+            var report = engine.Apply(plan, state, dryRun: false, commit: snapshot.Sha);
+            state = StateStore.Load(host);
+            if (report.Ok && snapshot.Sha != state.LastGoodSha)
+            {
+                state.PreviousGoodSha = state.LastGoodSha;
+                state.LastGoodSha = snapshot.Sha;
+            }
+            state.RunNote = snapshot.Stale ? "stale: using last-good snapshot" : report.Ok ? "applied" : "target errors";
+            SnapshotCache.Prune(Path.Combine(host.StateDir, "repo"), snapshot.Sha, report.Ok ? state.PreviousGoodSha : state.LastGoodSha);
+            Cli.Print(report, host, stdout);
+            return report.Ok ? ExitCodes.Ok : ExitCodes.TargetErrors;
+        }
+        catch (SchemaTooNewException e) { state.RunNote = e.Message; return ExitCodes.NeedsUpgrade; }
+        catch (ManifestException e) { state.RunNote = e.Message; return ExitCodes.Invalid; }
     }
 
     public static int Status(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)

@@ -29,6 +29,8 @@ public sealed record CliServices(
     IToolProbe Probe)
 {
     public Uri? Repository { get; init; }
+    internal Uri ReleaseBase { get; init; } = ReleaseUpdate.GitHub;
+    internal TimeSpan TrialTimeout { get; init; } = TimeSpan.FromMinutes(2);
     public static CliServices Default { get; } = new(HostContext.Detect, TimeProvider.System, new ProcessToolProbe());
 }
 
@@ -62,6 +64,8 @@ public static class Cli
         {
             return command(args[1..], stdout, stderr, services);
         }
+        catch (SchemaTooNewException e) { stderr.WriteLine(e.Message); return ExitCodes.NeedsUpgrade; }
+        catch (ManifestException e) { stderr.WriteLine(e.Message); return ExitCodes.Invalid; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             stderr.WriteLine($"fleetcfg: {e.Message}");
@@ -85,7 +89,11 @@ public static class Cli
     private static int Selftest(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)
     {
         if (args is not ["--from-dir", var repo]) { stderr.WriteLine(Usage); return ExitCodes.Invalid; }
-        return Apply(["--from-dir", repo, "--dry-run"], stdout, stderr, services);
+        var host = services.DetectHost(null);
+        var engine = new Engine(host, services.Clock, services.Probe);
+        var plan = engine.Plan(Path.GetFullPath(repo), StateStore.Load(host));
+        stdout.WriteLine($"selftest: planned {plan.Targets.Count} targets");
+        return ExitCodes.Ok;
     }
 
     private static int Apply(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)
@@ -127,21 +135,7 @@ public static class Cli
             stderr.WriteLine($"apply: another fleetcfg run holds {RunLock.PathFor(host)}; nothing written");
             return ExitCodes.Busy;
         }
-        ApplyReport report;
-        try
-        {
-            report = engine.Apply(Path.GetFullPath(fromDir), dryRun);
-        }
-        catch (SchemaTooNewException e)
-        {
-            stderr.WriteLine(e.Message);
-            return ExitCodes.NeedsUpgrade;
-        }
-        catch (ManifestException e)
-        {
-            stderr.WriteLine(e.Message);
-            return ExitCodes.Invalid;
-        }
+        var report = engine.Apply(Path.GetFullPath(fromDir), dryRun);
 
         Print(report, host, stdout);
         return report.Ok ? ExitCodes.Ok : ExitCodes.TargetErrors;

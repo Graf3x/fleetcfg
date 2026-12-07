@@ -28,15 +28,22 @@ public sealed class TargetState
     public string? Validate { get; set; }
 }
 
-/// <summary>~/.fleetcfg/state.json. M2-M5 add properties here; unknown properties are ignored on read.</summary>
+/// <summary>~/.fleetcfg/state.json. A supervising older agent preserves fields written by the candidate.</summary>
 public sealed class State
 {
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
+
     public string? Commit { get; set; }
     public string? LastGoodSha { get; set; }
     public string? PreviousGoodSha { get; set; }
     public string? AttemptedSha { get; set; }
     public string? RunNote { get; set; }
     public string? FailedPin { get; set; }
+    // Only runs of this exact version can consume its previous image for rollback.
+    public string? TrialVersion { get; set; }
+    public bool TrialPending { get; set; }
+    public int BinaryStrikes { get; set; }
     public DateTimeOffset? AppliedAt { get; set; }
 
     /// <summary>Owned targets, keyed by target id ("file:~/...", "merge:~/...", "skill:~/...").</summary>

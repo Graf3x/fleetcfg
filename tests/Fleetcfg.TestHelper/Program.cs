@@ -26,15 +26,30 @@ switch (args)
     case ["sleep"]:
         Thread.Sleep(Timeout.Infinite);
         return 0;
+    case ["sleep-locked", var marker]:
+        using (File.Open(marker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            Thread.Sleep(TimeSpan.FromSeconds(30));
+        return 0;
     case ["exit", var code]:
         return int.Parse(code);
     case ["env", var name]:
         return Environment.GetEnvironmentVariable(name) == Environment.GetEnvironmentVariable("FCFG_TEST_EXPECTED") ? 0 : 1;
-    case ["run", "--trial", "--from-dir", _]:
-        return Environment.GetEnvironmentVariable("FCFG_TEST_TRIAL") switch
+    case ["run", "--trial", "--from-dir", var dir]:
+        // Simulate a release that writes state before returning. Use only fixture-local files.
+        var initialize = Path.Combine(dir, "fixture-trial");
+        if (File.Exists(initialize))
+        {
+            var ledger = Path.GetFullPath(Path.Combine(dir, "..", "..", "state.json"));
+            var state = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ledger))!;
+            state["lastGoodSha"] = "child-state";
+            state["futureReleaseField"] = "preserve me";
+            File.WriteAllText(ledger, state.ToJsonString());
+        }
+        return (File.Exists(initialize) ? File.ReadAllText(initialize) : Environment.GetEnvironmentVariable("FCFG_TEST_TRIAL")) switch
         {
             "throw" => throw new InvalidOperationException("fixture crash"),
             "sleep" => Sleep(),
+            "tree" => WaitForDescendant(dir),
             var result => int.Parse(result ?? "0")
         };
     case ["install"] or ["run"]:
@@ -42,6 +57,16 @@ switch (args)
         return 0;
     default:
         return 2;
+}
+
+static int WaitForDescendant(string directory)
+{
+    var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+    info.ArgumentList.Add("sleep-locked");
+    info.ArgumentList.Add(Path.Combine(directory, "descendant.lock"));
+    using var child = Process.Start(info)!;
+    child.WaitForExit();
+    return child.ExitCode;
 }
 
 static int Sleep()

@@ -11,7 +11,7 @@ internal sealed class SnapshotException(string message, Exception cause) : Excep
 internal sealed class SnapshotCache(HttpClient http, Uri repository, string root)
 {
     public const string DefaultRepository = "https://git.int.graf3x.com/grafex/agent-config";
-    private static bool IsSha(string? s) => s is { Length: 40 or 64 } && s.All(char.IsAsciiHexDigit);
+    internal static bool IsSha(string? s) => s is { Length: 40 or 64 } && s.All(char.IsAsciiHexDigit);
 
     public async Task<Snapshot> FetchAsync(string? lastGood, CancellationToken ct = default)
     {
@@ -94,7 +94,7 @@ internal sealed class SnapshotCache(HttpClient http, Uri repository, string root
             throw new InvalidDataException("Archive lacks " + ManifestLoader.FileName);
     }
 
-    public void Prune(string current, string? previous)
+    internal static void Prune(string root, string current, string? previous)
     {
         foreach (string path in Directory.EnumerateDirectories(root))
         {

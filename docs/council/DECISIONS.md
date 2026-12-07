@@ -76,3 +76,17 @@ From here on, a review finding is BLOCKING only if a realistic config, or a real
 | R9f | An empty member name inside an array element is accepted | Fix. Member-name validation goes through arrays and wholly owned objects. |
 | R9g | One bad leaf (`[42]`) throws away the whole ledger | Fix. Read records one at a time and drop only the bad one. |
 | R9h | `"clientSecret": null` is accepted | Fix. A clientSecret that is present must be exactly one reference. |
+
+## Rulings on astra's final M1 re-check (`d36d0a8`)
+
+All seven R9 fixes were confirmed: each original reproduction now passes, and each proving test fails when its fix is reverted. **M1 is accepted.**
+
+| # | Finding | Ruling |
+|---|---|---|
+| R10a | `state.json` is locked during a file-to-merge handover, the user hand-edits the file, then a retry rebuilds from `{}` | Deferred (NIT). This needs three rare things together: a handover commit, a failed ledger save, and a hand edit in between. Revisit if it's ever seen. |
+| R10b | A duplicate field inside one ledger record empties the ledger | Deferred (NIT). Only fleetcfg writes `state.json`, so this can only come from hand corruption, and the worst outcome is one stale managed key. |
+
+## Spike results that M2 can already use
+
+- **S2 (main phase, three hosts):** the detached-console manifest is windowless on every host, so M2 ships **one** console exe and no `fleetcfgw` twin. Rename-swap of the running exe works. M3 must not delete `.prev` in the same run that created it. The time limit doesn't kill children (R7), so 2.3 needs no Job Object.
+- **S1 (steps 1–5):** the fence works, and `FCFG_EDGE_ADDR` is the NAS's address on mini's LAN (the literal is in `local/addresses.md`). The rotation result is still pending.

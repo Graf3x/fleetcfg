@@ -32,7 +32,9 @@ public sealed record CliServices(
     internal HubClient Broker { get; init; } = HubClient.Default;
     internal Func<HostContext, DateTimeOffset?> LauncherStart { get; init; } = LauncherClock.Start;
     internal Uri ReleaseBase { get; init; } = ReleaseUpdate.GitHub;
-    internal TimeSpan TrialTimeout { get; init; } = TimeSpan.FromMinutes(2);
+    /// <summary>Null: the trial gets what the outer 15-minute run has left (<see cref="RunCycle.TrialLimit"/>).</summary>
+    internal TimeSpan? TrialTimeout { get; init; }
+    internal ICommandRunner Commands { get; init; } = BoundedCommands.Instance;
     public static CliServices Default { get; } = new(HostContext.Detect, TimeProvider.System, new ProcessToolProbe());
 }
 

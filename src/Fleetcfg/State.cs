@@ -15,6 +15,13 @@ public sealed class CamelCaseEnumConverter<TEnum>() : JsonStringEnumConverter<TE
 /// <summary>What happened to one target in one run.</summary>
 public sealed record TargetResult(string Id, TargetStatus Status, string? Message = null);
 
+/// <summary>When an ensure last passed its check, and at which commit.</summary>
+public sealed class EnsureState
+{
+    public string Sha { get; set; } = "";
+    public DateTimeOffset VerifiedAt { get; set; }
+}
+
 /// <summary>What fleetcfg remembers about a target it owns.</summary>
 public sealed class TargetState
 {
@@ -51,6 +58,10 @@ public sealed class State
 
     /// <summary>Owned targets, keyed by target id ("file:~/...", "merge:~/...", "skill:~/...").</summary>
     public Dictionary<string, TargetState> Targets { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Last successful verification of each ensure, keyed by ensure id. A failed ensure has no entry, so the
+    /// next run tries it again.</summary>
+    public Dictionary<string, EnsureState> Ensures { get; set; } = new(StringComparer.Ordinal);
 
     public List<TargetResult> Results { get; set; } = [];
     public List<string> Pending { get; set; } = [];

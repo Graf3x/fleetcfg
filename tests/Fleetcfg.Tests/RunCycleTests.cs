@@ -171,4 +171,38 @@ public class RunCycleTests
         Assert.Equal(0, Cli.Run(["status"], output, output, services));
         Assert.Contains("unavailable", output.ToString());
     }
+
+    [Fact]
+    public void EnsuresRunAfterTargetsAndAFailureIsATargetError()
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge();
+        string codex = box.HomeFile("bin/codex", "");
+        var commands = new FakeCommands();
+        bool noteWritten = false;
+        commands.Reply = _ => { noteWritten = File.Exists(box.HomePath("note")); return new(1, "boom"); };
+        var services = new CliServices(_ => box.Host("linux", "testhost", Path.GetDirectoryName(codex)!), TimeProvider.System,
+            new FakeProbe { Outputs = { [codex] = "codex-cli 0.180.0" } }) { Repository = forge.Repo, Commands = commands };
+        forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", """
+            {"agent":{},"files":[{"src":"note","dest":"~/note"}],
+             "ensures":[{"tool":"codex","check":["{codex}","plugin","marketplace","list"],"match":"x","run":["{codex}","add"]}]}
+            """), ("s/note", "v1"));
+        var stdout = new StringWriter();
+
+        Assert.Equal(ExitCodes.TargetErrors, Cli.Run(["run"], stdout, TextWriter.Null, services));
+
+        Assert.True(noteWritten);
+        Assert.Contains("failed     ensure:codex:", stdout.ToString());
+        var state = StateStore.Load(box.Host());
+        Assert.Contains(state.Results, r => r.Id.StartsWith("ensure:codex:") && r.Status == TargetStatus.Failed);
+        Assert.Empty(state.Ensures);
+    }
+
+    [Theory]
+    [InlineData(0.5, 10)]
+    [InlineData(5, 8)]
+    [InlineData(12.5, 1)]
+    [InlineData(20, 1)]
+    public void TrialLimitLeavesRoomInTheOuterRun(double elapsedMinutes, double limitMinutes) =>
+        Assert.Equal(TimeSpan.FromMinutes(limitMinutes), RunCycle.TrialLimit(TimeSpan.FromMinutes(elapsedMinutes)));
 }

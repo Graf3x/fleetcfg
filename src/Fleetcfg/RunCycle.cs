@@ -8,6 +8,7 @@ internal static class RunCycle
 
     public static int Run(string[] args, TextWriter stdout, TextWriter stderr, CliServices services)
     {
+        var started = services.Clock.GetUtcNow();
         var host = services.DetectHost(null);
         if (args is ["--trial", "--from-dir", var directory])
             return Trial(host, directory, stdout, stderr, services);
@@ -26,7 +27,7 @@ internal static class RunCycle
         int code = ExitCodes.Internal;
         try
         {
-            code = Scheduled(host, state, stdout, stderr, services);
+            code = Scheduled(host, state, started, stdout, stderr, services);
             return code;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -40,7 +41,17 @@ internal static class RunCycle
         }
     }
 
-    private static int Scheduled(HostContext host, State state, TextWriter stdout, TextWriter stderr, CliServices services)
+    /// <summary>
+    /// R12d: the trial (an apply that includes ensures) gets up to 10 minutes, but always ends with 2 minutes of the
+    /// scheduler's 15-minute limit to spare for the revert and the state save. Never less than 1 minute.
+    /// </summary>
+    internal static TimeSpan TrialLimit(TimeSpan elapsed)
+    {
+        var left = TimeSpan.FromMinutes(15) - elapsed - TimeSpan.FromMinutes(2);
+        return left > TimeSpan.FromMinutes(10) ? TimeSpan.FromMinutes(10) : left < TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : left;
+    }
+
+    private static int Scheduled(HostContext host, State state, DateTimeOffset started, TextWriter stdout, TextWriter stderr, CliServices services)
     {
         SnapshotCache.PruneAbandonedWork(host, services.Clock.GetUtcNow());
         var repo = services.Repository;
@@ -65,7 +76,8 @@ internal static class RunCycle
             {
                 var staged = update.Prepare(host, snapshot, state, BuildInfo.Version).GetAwaiter().GetResult();
                 if (staged is not null)
-                    trialResult = ReleaseTrial.Activate(host, state, staged, snapshot, services.TrialTimeout);
+                    trialResult = ReleaseTrial.Activate(host, state, staged, snapshot,
+                        services.TrialTimeout ?? TrialLimit(services.Clock.GetUtcNow() - started));
             }
             catch (ReleaseException e) { updateError = e.Message; }
             if (trialResult is null)
@@ -134,6 +146,9 @@ internal static class RunCycle
             var delivery = services.Broker.Sync(host, plan, state, snapshot).GetAwaiter().GetResult();
             var report = engine.Apply(plan, state, dryRun: false, commit: snapshot.Sha);
             state = StateStore.Load(host);
+            var ensured = new EnsureRunner(host, services.Commands, services.Clock).Run(plan, state, snapshot.Sha);
+            state.Results.AddRange(ensured);
+            report = report with { Results = [.. report.Results, .. ensured] };
             if (report.Ok && snapshot.Sha != state.LastGoodSha)
             {
                 state.PreviousGoodSha = state.LastGoodSha;

@@ -1,0 +1,132 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Fleetcfg;
+
+/// <summary>
+/// Runs the manifest's ensures after the targets are applied. Each ensure is checked when the commit changes and once
+/// a day; <c>run</c> happens only when <c>check</c> fails, and is confirmed by checking again. A tool that doesn't
+/// resolve, or a check that fails with a usage error, is skipped. Anything else that goes wrong fails that ensure only.
+/// </summary>
+internal sealed partial class EnsureRunner(HostContext host, ICommandRunner commands, TimeProvider clock)
+{
+    public const string Kind = "ensure";
+    private static readonly TimeSpan Recheck = TimeSpan.FromDays(1);
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(2);
+
+    private enum Outcome { Satisfied, Missing, Unsupported, Error }
+
+    public IReadOnlyList<TargetResult> Run(Plan plan, State state, string sha)
+    {
+        var when = new WhenEvaluator(host, plan.Roles, plan.Tools);
+        var results = new List<TargetResult>();
+        var declared = new HashSet<string>(StringComparer.Ordinal);
+        foreach (EnsureSpec e in plan.Manifest.Ensures)
+        {
+            string id = IdOf(e);
+            if (!declared.Add(id)) continue;
+            results.Add(when.WhyNot(e.When) is { } why
+                ? new TargetResult(id, TargetStatus.Skipped, why)
+                : One(e, id, plan.Tools, state, sha));
+        }
+        foreach (string gone in state.Ensures.Keys.Where(k => !declared.Contains(k)).ToList())
+            state.Ensures.Remove(gone);
+        return results;
+    }
+
+    /// <summary>"ensure:&lt;tool&gt;:&lt;hash of check, match and run&gt;": stable across reordering, new when the ensure changes.</summary>
+    public static string IdOf(EnsureSpec e)
+    {
+        string text = string.Join('\u0001', [.. e.Check, "\u0002", e.Match ?? "", "\u0002", .. e.Run]);
+        return $"{Kind}:{e.Tool}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..12]}";
+    }
+
+    private TargetResult One(EnsureSpec e, string id, ToolResolver tools, State state, string sha)
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        if (state.Ensures.TryGetValue(id, out EnsureState? last) && last.Sha == sha && now - last.VerifiedAt < Recheck)
+            return new TargetResult(id, TargetStatus.Unchanged);
+        state.Ensures.Remove(id);
+
+        if (e.Check.Length == 0) return new TargetResult(id, TargetStatus.Failed, "ensure has no check");
+        if (!TryTimeout(e.Timeout, out TimeSpan timeout))
+            return new TargetResult(id, TargetStatus.Failed, $"timeout is not a duration: {e.Timeout}");
+        ToolResolution tool;
+        try { tool = tools.Resolve(e.Tool); }
+        catch (ManifestException ex) { return new TargetResult(id, TargetStatus.Failed, ex.Message); }
+        if (!tool.IsResolved) return new TargetResult(id, TargetStatus.Skipped, tool.SkipReason);
+
+        (Outcome outcome, string? error) = Check(e, tool, timeout);
+        TargetStatus status = TargetStatus.Unchanged;
+        if (outcome == Outcome.Missing)
+        {
+            if (e.Run.Length == 0) return new TargetResult(id, TargetStatus.Failed, "check failed and the ensure has no run");
+            (CommandResult? ran, string? runError) = Invoke(e.Run, tool, timeout);
+            if (ran is null) return new TargetResult(id, TargetStatus.Failed, "run " + runError);
+            if (ran.ExitCode != 0) return new TargetResult(id, TargetStatus.Failed, "run " + Diagnostic(ran));
+            (outcome, error) = Check(e, tool, timeout);
+            if (outcome == Outcome.Missing) return new TargetResult(id, TargetStatus.Failed, "check still fails after run");
+            status = TargetStatus.Updated;
+        }
+        switch (outcome)
+        {
+            case Outcome.Unsupported:
+                return new TargetResult(id, TargetStatus.Skipped,
+                    $"unsupported by {tool.Name} {tool.Version?.ToString() ?? "(unknown version)"} at {tool.Path}");
+            case Outcome.Error:
+                return new TargetResult(id, TargetStatus.Failed, "check " + error);
+        }
+        state.Ensures[id] = new EnsureState { Sha = sha, VerifiedAt = now };
+        return new TargetResult(id, status);
+    }
+
+    private (Outcome, string?) Check(EnsureSpec e, ToolResolution tool, TimeSpan timeout)
+    {
+        (CommandResult? result, string? error) = Invoke(e.Check, tool, timeout);
+        if (result is null) return (Outcome.Error, error);
+        if (result.ExitCode == 0)
+            return e.Match is null || result.Output.Contains(e.Match, StringComparison.Ordinal) ? (Outcome.Satisfied, null) : (Outcome.Missing, null);
+        if (UsageErrorRx().IsMatch(result.Output)) return (Outcome.Unsupported, null);
+        // Without a match, a failing check is the declared way of saying "absent". With one, the list itself failed.
+        return e.Match is null ? (Outcome.Missing, null) : (Outcome.Error, Diagnostic(result));
+    }
+
+    /// <summary>{tool} is expanded only as the program token. Every other element is passed as one literal argument.</summary>
+    private (CommandResult?, string?) Invoke(string[] argv, ToolResolution tool, TimeSpan timeout)
+    {
+        string program = argv[0] == "{" + tool.Name + "}" ? tool.Path! : argv[0];
+        try { return (commands.Run(program, argv[1..], timeout), null); }
+        catch (ProcessLaunchException ex) { return (null, $"could not start {tool.Name}: {ex.InnerException?.Message}"); }
+        catch (TimeoutException) { return (null, $"timed out after {timeout.TotalSeconds:0}s"); }
+        catch (IOException ex) { return (null, ex.Message); }
+    }
+
+    /// <summary>The exit code and the first output line, cut short and with secret-looking words removed.</summary>
+    private static string Diagnostic(CommandResult result)
+    {
+        string line = result.Output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        line = string.Join(' ', line.Split(' ').Select(w => SecretScan.LooksLikeSecret(w) ? "[redacted]" : w));
+        if (line.Length > 160) line = line[..160] + "…";
+        return line.Length == 0 ? $"failed (exit {result.ExitCode})" : $"failed (exit {result.ExitCode}): {line}";
+    }
+
+    private static bool TryTimeout(string? text, out TimeSpan timeout)
+    {
+        timeout = DefaultTimeout;
+        if (text is null) return true;
+        Match m = DurationRx().Match(text);
+        if (!m.Success) return false;
+        int n = int.Parse(m.Groups[1].Value);
+        timeout = m.Groups[2].Value switch { "s" => TimeSpan.FromSeconds(n), "m" => TimeSpan.FromMinutes(n), _ => TimeSpan.FromHours(n) };
+        return n > 0;
+    }
+
+    [GeneratedRegex(@"^([0-9]{1,5})(s|m|h)$")]
+    private static partial Regex DurationRx();
+
+    // clap (Rust, Codex) and commander (Node, Claude) diagnostics for a subcommand or flag the installed version lacks.
+    [GeneratedRegex(@"unrecognized subcommand|unknown (sub)?command|unexpected argument|unrecognized (option|argument)|unknown option",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex UsageErrorRx();
+}

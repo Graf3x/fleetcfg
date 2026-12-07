@@ -1,9 +1,28 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 
 namespace Fleetcfg;
 
 internal sealed class ProcessLaunchException(Win32Exception cause) : IOException("Candidate process did not start", cause);
+
+/// <summary>Exit code and combined stdout + stderr of a finished command.</summary>
+internal sealed record CommandResult(int ExitCode, string Output);
+
+/// <summary>Runs one command to completion. Injected so tests replay transcripts instead of starting processes.</summary>
+internal interface ICommandRunner
+{
+    /// <summary>Throws <see cref="ProcessLaunchException"/> if it can't start and <see cref="TimeoutException"/>
+    /// after killing the command's tree at the deadline.</summary>
+    CommandResult Run(string program, IReadOnlyList<string> args, TimeSpan timeout);
+}
+
+internal sealed class BoundedCommands : ICommandRunner
+{
+    public static readonly BoundedCommands Instance = new();
+    public CommandResult Run(string program, IReadOnlyList<string> args, TimeSpan timeout) =>
+        BoundedProcess.Capture(program, args, timeout);
+}
 
 internal static class BoundedProcess
 {
@@ -26,5 +45,47 @@ internal static class BoundedProcess
         if (!child.WaitForExit(TimeSpan.FromSeconds(10)))
             throw new IOException("Timed-out candidate is still running");
         return ExitCodes.Internal;
+    }
+
+    /// <summary>
+    /// Runs a tool command with stdin closed and both output streams read from the start. The deadline covers the
+    /// whole operation, including a grandchild that keeps the pipes open. At the deadline the tree is killed (R7).
+    /// </summary>
+    internal static CommandResult Capture(string executable, IReadOnlyList<string> args, TimeSpan deadline)
+    {
+        var info = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (string arg in args) info.ArgumentList.Add(arg);
+        using var child = new Process { StartInfo = info };
+        try { child.Start(); }
+        catch (Win32Exception e) { throw new ProcessLaunchException(e); }
+        child.StandardInput.Close();
+        var stdout = child.StandardOutput.ReadToEndAsync();
+        var stderr = child.StandardError.ReadToEndAsync();
+        try
+        {
+            Task.WhenAll(child.WaitForExitAsync(), stdout, stderr).WaitAsync(deadline).GetAwaiter().GetResult();
+            return new CommandResult(child.ExitCode, stdout.Result + stderr.Result);
+        }
+        catch (TimeoutException)
+        {
+            try { child.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (child.HasExited) { }
+            catch (Exception e) when (e is Win32Exception or AggregateException)
+            {
+                throw new IOException("Could not terminate the timed-out command", e);
+            }
+            if (!child.WaitForExit(TimeSpan.FromSeconds(10)))
+                throw new IOException("Timed-out command is still running");
+            throw;
+        }
     }
 }

@@ -157,4 +157,27 @@ public class CliTests
     [InlineData(unchecked((int)0xC0000005), true)] // Windows: access violation
     public void Only_70_and_above_or_a_crash_status_is_a_binary_failure(int code, bool binary) =>
         Assert.Equal(binary, ExitCodes.IsBinaryFailure(code));
+
+    [Theory]
+    [InlineData("""{ "a": 1, "a": 2 }""")]
+    [InlineData("""{ "": 1 }""")]
+    public void A_bad_member_name_in_a_fragment_is_a_config_error_and_nothing_is_written(string fragment)
+    {
+        using var box = new Sandbox();
+        box.RepoFile("a.md", "x");
+        box.RepoFile("frag.json", fragment);
+        box.RepoFile("fleetcfg.jsonc", """
+            { "agent": {}, "files": [ { "src": "a.md", "dest": "~/a.md" } ],
+              "merges": [ { "file": "~/c.json", "fragment": "frag.json" } ] }
+            """);
+
+        var (code, _, err) = Run(box, "apply", "--from-dir", box.Repo, "--home", box.Home);
+
+        Assert.Equal(ExitCodes.Invalid, code);
+        Assert.False(ExitCodes.IsBinaryFailure(code));
+        Assert.Contains("frag.json", err);
+        Assert.False(File.Exists(box.HomePath("a.md")));
+        Assert.False(File.Exists(box.HomePath("c.json")));
+        Assert.False(File.Exists(box.HomePath(".fleetcfg/state.json")));
+    }
 }

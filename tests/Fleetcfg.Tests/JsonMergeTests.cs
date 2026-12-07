@@ -120,4 +120,15 @@ public class JsonMergeTests
         string text = Text(Obj("""{ "name": "café <b>", "n": 1 }"""));
         Assert.Equal("{\n  \"name\": \"café <b>\",\n  \"n\": 1\n}\n", text.Replace("\r\n", "\n"));
     }
+
+    [Fact]
+    public void A_duplicate_property_is_a_json_error() =>
+        Assert.Throws<JsonException>(() => JsonMerge.ParseObject("""{ "a": 1, "a": 2 }""", "f.json"));
+
+    [Theory]
+    [InlineData("""{ "": 1 }""")]
+    [InlineData("""{ "permissions": { "": "x" } }""")]
+    [InlineData("""{ "mcpServers": { "": { "transport": {} } } }""")]
+    public void An_empty_member_name_is_rejected(string fragment) =>
+        Assert.Throws<JsonException>(() => JsonMerge.Leaves(Obj(fragment)));
 }

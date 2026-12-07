@@ -16,9 +16,10 @@ public static class JsonMerge
     {
         CommentHandling = JsonCommentHandling.Disallow,
         AllowTrailingCommas = false,
+        AllowDuplicateProperties = false, // "a" twice is ambiguous: which value is managed? A config error, not a crash.
     };
 
-    /// <summary>Parses strict JSON (no comments, no trailing commas) whose root is an object. Throws JsonException.</summary>
+    /// <summary>Parses strict JSON (no comments, no trailing commas, no duplicate names) whose root is an object. Throws JsonException.</summary>
     public static JsonObject ParseObject(string text, string what)
     {
         JsonNode? node;
@@ -73,7 +74,10 @@ public static class JsonMerge
         return [.. buffer.WrittenSpan, (byte)'\n'];
     }
 
-    /// <summary>The owned leaves of a fragment, in document order. Throws JsonException if a "mcpServers" is not an object.</summary>
+    /// <summary>
+    /// The owned leaves of a fragment, in document order. Throws JsonException if a "mcpServers" is not an object or a
+    /// member name is empty (its pointer would be "/", which this model doesn't support).
+    /// </summary>
     public static List<(string Pointer, JsonNode? Value)> Leaves(JsonObject fragment)
     {
         var leaves = new List<(string, JsonNode?)>();
@@ -86,6 +90,8 @@ public static class JsonMerge
         foreach ((string key, JsonNode? value) in obj)
         {
             string ptr = prefix + "/" + Escape(key);
+            if (key.Length == 0)
+                throw new JsonException($"{ptr}: empty member names are not supported");
             if (ownedWhole)
                 leaves.Add((ptr, value));
             else if (key == "mcpServers" && value is not JsonObject)

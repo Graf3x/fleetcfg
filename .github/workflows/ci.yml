@@ -1,0 +1,87 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet test -c Release
+
+  docs-addresses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail on private IPv4 addresses under docs/
+        shell: pwsh
+        run: ./eng/check-docs-addresses.ps1
+
+  aot-win-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Put vswhere on PATH (the AOT linker step needs it)
+        shell: pwsh
+        run: Add-Content $env:GITHUB_PATH "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+      - run: dotnet publish src/Fleetcfg -c Release -r win-x64 -o out
+      - name: Smoke test the native binary
+        shell: pwsh
+        run: |
+          $v = ./out/fleetcfg.exe --version
+          if ($LASTEXITCODE -ne 0 -or -not $v) { throw "fleetcfg --version failed" }
+          Write-Host "version: $v"
+          Copy-Item out/fleetcfg.exe fleetcfg-win-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fleetcfg-win-x64
+          path: fleetcfg-win-x64.exe
+          if-no-files-found: error
+
+  aot-linux-x64:
+    runs-on: ubuntu-24.04
+    container: debian:12
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git clang zlib1g-dev libicu72 libssl3
+      - uses: actions/checkout@v4
+      - name: Install the .NET SDK
+        run: |
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet
+          echo "/usr/share/dotnet" >> "$GITHUB_PATH"
+      - run: dotnet publish src/Fleetcfg -c Release -r linux-x64 -o out
+      - name: Smoke test the native binary
+        run: |
+          ./out/fleetcfg --version
+          ldd --version | head -1
+          ldd out/fleetcfg
+          cp out/fleetcfg fleetcfg-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fleetcfg-linux-x64
+          path: fleetcfg-linux-x64
+          if-no-files-found: error

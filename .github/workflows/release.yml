@@ -46,7 +46,7 @@ jobs:
           docker push "$image"
 
   publish:
-    needs: verify
+    needs: hub-image
     runs-on: ubuntu-latest
     permissions:
       contents: write

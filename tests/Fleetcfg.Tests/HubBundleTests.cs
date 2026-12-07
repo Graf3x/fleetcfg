@@ -37,5 +37,6 @@ public class HubBundleTests
         Assert.Contains("ghcr.io/graf3x/fleetcfg-hub", workflow);
         Assert.Contains("deploy/hub/Dockerfile", workflow);
         Assert.Contains("docker push", workflow);
+        Assert.Matches(@"(?m)^  publish:\r?\n    needs: hub-image\r?$", workflow);
     }
 }

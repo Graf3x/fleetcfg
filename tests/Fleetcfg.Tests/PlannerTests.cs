@@ -153,4 +153,37 @@ public class PlannerTests
             PlanFor(box, """{ "agent": {}, "skills": { "src": "skills", "to": { "claude": "~/.claude/skills" } } }"""));
         Assert.Contains(e.Errors, err => err.Contains("\"cursor\""));
     }
+
+    [Fact]
+    public void A_file_inside_a_skill_folder_is_an_error()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("a.md", "x");
+        box.RepoFile("skills/alpha/SKILL.md", "a");
+
+        var e = Assert.Throws<CommitInvalidException>(() => PlanFor(box, """
+            { "agent": {}, "files": [ { "src": "a.md", "dest": "~/.claude/skills/alpha/extra.md" } ],
+              "skills": { "src": "skills", "to": { "claude": "~/.claude/skills" } } }
+            """));
+
+        Assert.Contains(e.Errors, err => err.Contains("overlaps ~/.claude/skills/alpha/extra.md"));
+    }
+
+    [Fact]
+    public void A_target_overlapping_a_retained_record_is_refused()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("a.md", "x");
+        box.RepoFile("skills/alpha/SKILL.md", "a");
+        var previous = new State { Targets = { ["file:~/.claude/skills/alpha/extra.md"] = new TargetState { Kind = "file" } } };
+
+        Plan p = PlanFor(box, """
+            { "agent": {}, "files": [ { "src": "a.md", "dest": "~/.claude/skills/alpha/extra.md", "when": { "tools": ["codex"] } } ],
+              "skills": { "src": "skills", "to": { "claude": "~/.claude/skills" } } }
+            """, previous);
+
+        TargetPlan skill = p.Targets.Single(t => t.Id == "skill:~/.claude/skills/alpha");
+        Assert.Contains("file:~/.claude/skills/alpha/extra.md", skill.Refusal);
+        Assert.Empty(p.Removals);
+    }
 }

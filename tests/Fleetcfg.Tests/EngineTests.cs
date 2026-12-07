@@ -190,4 +190,29 @@ public class EngineTests
         Assert.Equal(before, box.ReadHomeBytes(".t3/userdata/settings.json"));
         Assert.Equal(["file:~/.t3/userdata/settings.json"], StateStore.Load(box.Host()).Targets.Keys);
     }
+
+    [Fact]
+    public void A_new_owner_of_a_retained_path_is_refused_until_the_old_declaration_is_gone()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("c.json", """{ "whole": true }""");
+        box.RepoFile("frag.json", """{ "a": 1 }""");
+        box.HomeFile("c.json", """{ "whole": true }""");
+        StateStore.Save(box.Host(), new State { Targets = { ["file:~/c.json"] = new TargetState { Kind = "file" } } });
+        const string merge = """{ "file": "~/c.json", "fragment": "frag.json" }""";
+        box.RepoFile("fleetcfg.jsonc", $$"""{ "agent": {}, "files": [ { "src": "c.json", "dest": "~/c.json", "when": { "tools": ["codex"] } } ], "merges": [ {{merge}} ] }""");
+
+        ApplyReport refused = MakeEngine(box).Apply(box.Repo, dryRun: false);
+
+        Assert.Equal(TargetStatus.Refused, refused.Results.Single(r => r.Id == "merge:~/c.json").Status);
+        Assert.Equal("""{ "whole": true }""", box.ReadHome("c.json"));
+        Assert.Equal(["file:~/c.json"], StateStore.Load(box.Host()).Targets.Keys);
+
+        box.RepoFile("fleetcfg.jsonc", $$"""{ "agent": {}, "merges": [ {{merge}} ] }""");
+        ApplyReport handedOver = MakeEngine(box).Apply(box.Repo, dryRun: false);
+
+        Assert.True(handedOver.Ok);
+        Assert.Equal(1, JsonMerge.ParseObject(box.ReadHome("c.json"), "t")["a"]!.GetValue<int>());
+        Assert.Equal(["merge:~/c.json"], StateStore.Load(box.Host()).Targets.Keys);
+    }
 }

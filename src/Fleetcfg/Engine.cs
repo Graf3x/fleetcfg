@@ -76,7 +76,9 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
         foreach (TargetPlan t in plan.Targets)
         {
             handovers.TryGetValue(t.Id, out Removal? old);
-            TargetResult r = t.Applies
+            TargetResult r = t.Refusal is { } refusal
+                ? new TargetResult(t.Id, TargetStatus.Refused, refusal)
+                : t.Applies
                 ? Guard(t.Id, () => t switch
                 {
                     FileTarget f => FileApplier.Apply(f, ctx),

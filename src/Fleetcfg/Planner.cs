@@ -3,10 +3,15 @@ using System.Text.Json.Nodes;
 
 namespace Fleetcfg;
 
-/// <summary>One desired target. NotApplicable is null when "when" matches this host.</summary>
+/// <summary>
+/// One desired target. NotApplicable is null when "when" matches this host. Refusal is set when the target applies but
+/// its destination overlaps a record kept for a target whose "when" is false (DECISIONS O1); the engine reports it as
+/// refused and writes nothing.
+/// </summary>
 public abstract record TargetPlan(string Id, string? NotApplicable)
 {
     public bool Applies => NotApplicable is null;
+    public string? Refusal { get; init; }
 }
 
 public sealed record FileTarget(string Id, string? NotApplicable, string Source, string Dest)
@@ -72,9 +77,14 @@ public static class Planner
         void AddTarget(TargetPlan t, string where)
         {
             string dest = TargetIds.Parse(t.Id).TildePath;
-            TargetPlan? other = targets.FirstOrDefault(x => x.Applies && paths.Equals(TargetIds.Parse(x.Id).TildePath, dest));
+            TargetPlan? other = targets.FirstOrDefault(x => x.Applies && Overlap(TargetIds.Parse(x.Id).TildePath, dest, paths));
             if (t.Applies && other is not null)
-                errors.Add($"{where}: {dest} is already a target of this host ({other.Id})");
+            {
+                string otherDest = TargetIds.Parse(other.Id).TildePath;
+                errors.Add(paths.Equals(otherDest, dest)
+                    ? $"{where}: {dest} is already a target of this host ({other.Id})"
+                    : $"{where}: {dest} overlaps {otherDest} ({other.Id}); one target can't be inside another");
+            }
             declared.Add(t.Id);
             targets.Add(t);
         }
@@ -127,6 +137,18 @@ public static class Planner
             PlanSkills(repoDir, skills, roles, host, errors, AddTarget);
 
         if (errors.Count > 0) throw new CommitInvalidException(errors);
+
+        // Records kept for targets whose "when" is false still own their paths: a new target there would be deleted
+        // or overwritten by them later, so it is refused until the old declaration is gone.
+        var retained = targets.Where(t => !t.Applies && previous.Targets.ContainsKey(t.Id)).Select(t => t.Id).ToList();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (!targets[i].Applies) continue;
+            string dest = TargetIds.Parse(targets[i].Id).TildePath;
+            string? owner = retained.FirstOrDefault(id => Overlap(TargetIds.Parse(id).TildePath, dest, paths));
+            if (owner is not null)
+                targets[i] = targets[i] with { Refusal = $"not written: {owner} still owns this path (its \"when\" is false); remove that declaration first" };
+        }
 
         var removals = previous.Targets
             .Where(kv => !declared.Contains(kv.Key))
@@ -185,6 +207,13 @@ public static class Planner
             }
         }
     }
+
+    /// <summary>True if two tilde paths are the same, or one is a folder that contains the other.</summary>
+    private static bool Overlap(string a, string b, StringComparer paths) =>
+        paths.Equals(a, b) || Contains(a, b, paths) || Contains(b, a, paths);
+
+    private static bool Contains(string folder, string path, StringComparer paths) =>
+        path.Length > folder.Length + 1 && path[folder.Length] == '/' && paths.Equals(path[..folder.Length], folder);
 
     private static string? HomeTarget(string raw, string where, List<string> errors)
     {

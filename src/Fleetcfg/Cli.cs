@@ -28,6 +28,7 @@ public sealed record CliServices(
     TimeProvider Clock,
     IToolProbe Probe)
 {
+    public Uri? Repository { get; init; }
     public static CliServices Default { get; } = new(HostContext.Detect, TimeProvider.System, new ProcessToolProbe());
 }
 
@@ -37,6 +38,8 @@ public static class Cli
     private static readonly Dictionary<string, Func<string[], TextWriter, TextWriter, CliServices, int>> Commands = new()
     {
         ["apply"] = Apply,
+        ["run"] = RunCycle.Run,
+        ["status"] = RunCycle.Status,
     };
 
     public static int Run(string[] args, TextWriter stdout, TextWriter stderr, CliServices? services = null)
@@ -71,6 +74,7 @@ public static class Cli
     public const string Usage = """
         usage:
           fleetcfg --version
+          fleetcfg run | status
           fleetcfg apply --from-dir <repo> [--home <dir>] [--dry-run]
         """;
 

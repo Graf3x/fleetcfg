@@ -1,0 +1,71 @@
+using System.Diagnostics;
+
+namespace Fleetcfg.Tests;
+
+public class RunCycleTests
+{
+    [Fact]
+    public void RepairsUnchangedAndOfflineThenRejectsInvalidRevision()
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge();
+        forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", """{"agent":{"schema":1},"files":[{"src":"note","dest":"~/note"}]}"""), ("s/note", "desired"));
+        var services = new CliServices(_ => box.Host(), TimeProvider.System, new FakeProbe()) { Repository = forge.Repo };
+        var output = new StringWriter();
+        int Run() => Cli.Run(["run"], output, output, services);
+        Assert.Equal(0, Run());
+        var good = forge.Sha;
+        box.HomeFile("note", "drift");
+        Assert.Equal(0, Run());
+        Assert.Equal("desired", box.ReadHome("note"));
+        Assert.Equal(1, forge.ArchiveRequests);
+        forge.Offline = true;
+        box.HomeFile("note", "drift");
+        Assert.Equal(0, Run());
+        Assert.Equal("desired", box.ReadHome("note"));
+        Assert.Contains("stale", box.ReadHome(".fleetcfg/state.json"));
+        forge.Offline = false;
+        forge.Sha = new string('b', 40);
+        forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", "{"));
+        Assert.Equal(ExitCodes.Invalid, Run());
+        Assert.Equal(good, StateStore.Load(box.Host()).LastGoodSha);
+        Assert.Equal(0, Cli.Run(["status"], output, output, services));
+        Assert.Contains(forge.Sha, output.ToString());
+    }
+
+    [Fact]
+    public async Task OtherProcessHoldingLockExcludesScheduledAndManualWrites()
+    {
+        using var box = new Sandbox();
+        var host = box.Host();
+        Directory.CreateDirectory(host.StateDir);
+        using var p = Process.Start(TestHelperTests.Start(TestHelperTests.Binary, "hold-lock", RunLock.PathFor(host)))!;
+        try
+        {
+            Assert.Equal("READY", await p.StandardOutput.ReadLineAsync(TestContext.Current.CancellationToken));
+            var services = new CliServices(_ => host, TimeProvider.System, new FakeProbe());
+            Assert.Equal(0, Cli.Run(["run"], TextWriter.Null, TextWriter.Null, services));
+            Assert.Equal(ExitCodes.Busy, Cli.Run(["apply", "--from-dir", box.Repo], TextWriter.Null, TextWriter.Null, services));
+            Assert.Single(Directory.GetFileSystemEntries(host.StateDir));
+        }
+        finally
+        {
+            p.StandardInput.Close();
+            await p.WaitForExitAsync(TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Fact]
+    public void ColdOfflineRunReportsFailureAndRotatesLog()
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge { Offline = true };
+        box.HomeFile(".fleetcfg/log.txt", new string('x', 1024 * 1024));
+        var services = new CliServices(_ => box.Host(), TimeProvider.System, new FakeProbe()) { Repository = forge.Repo };
+        var output = new StringWriter();
+        Assert.InRange(Cli.Run(["run"], output, output, services), 1, 69);
+        Assert.True(File.Exists(box.HomePath(".fleetcfg/log.txt.1")));
+        Assert.Equal(0, Cli.Run(["status"], output, output, services));
+        Assert.Contains("unavailable", output.ToString());
+    }
+}

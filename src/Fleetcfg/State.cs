@@ -32,6 +32,10 @@ public sealed class TargetState
 public sealed class State
 {
     public string? Commit { get; set; }
+    public string? LastGoodSha { get; set; }
+    public string? PreviousGoodSha { get; set; }
+    public string? AttemptedSha { get; set; }
+    public string? RunNote { get; set; }
     public DateTimeOffset? AppliedAt { get; set; }
 
     /// <summary>Owned targets, keyed by target id ("file:~/...", "merge:~/...", "skill:~/...").</summary>

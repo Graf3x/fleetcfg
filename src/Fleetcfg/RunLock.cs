@@ -21,7 +21,7 @@ public sealed class RunLock : IDisposable
         {
             return new RunLock(new FileStream(PathFor(host), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
         }
-        catch (IOException) when (File.Exists(PathFor(host)))
+        catch (IOException e) when ((e.HResult & 0xffff) is 11 or 32 or 33) // EAGAIN or Win32 sharing/lock violation
         {
             return null;
         }

@@ -5,6 +5,27 @@ namespace Fleetcfg.Tests;
 public class StatusStoreTests
 {
     [Theory]
+    [InlineData("")]
+    [InlineData("{truncated")]
+    [InlineData("null")]
+    [InlineData("""{"broken":null}""")]
+    public async Task UnreadableStoreIsPreservedAndHubAcceptsNewRows(string damaged)
+    {
+        using var box = new Sandbox();
+        var ct = TestContext.Current.CancellationToken;
+        string path = box.HomeFile("data/status.json", damaged);
+        await using var app = HubSyncTests.Build(path, TimeProvider.System);
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+        Assert.Equal("{}", File.ReadAllText(path));
+        Assert.Equal(damaged, File.ReadAllText(path + ".bad"));
+        using var posted = await HubSyncTests.Post(client, HubSyncTests.Body);
+        posted.EnsureSuccessStatusCode();
+        Assert.Contains("mini", File.ReadAllText(path));
+        Assert.Equal(damaged, File.ReadAllText(path + ".bad"));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task RetiredRowsExpireOnLoadAndOnReceipt(bool restart)

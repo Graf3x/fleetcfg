@@ -9,6 +9,7 @@ namespace Fleetcfg.Hub;
 internal sealed record StatusRow(DateTimeOffset Seen, string Os, string Version, string? Commit,
     string? DesiredCommit, string? DesiredVersion, int Errors, int Total, string[] Pending, bool Repeated);
 
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(Dictionary<string, StatusRow>))]
 internal partial class StatusJson : JsonSerializerContext;
 
@@ -23,10 +24,26 @@ internal sealed class StatusStore
     {
         this.path = Path.GetFullPath(path);
         this.clock = clock;
-        rows = File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllBytes(path),
-            StatusJson.Default.DictionaryStringStatusRow) ?? throw new InvalidDataException("Invalid hub status file") : [];
+        rows = Load(this.path);
         DropExpired(rows, clock.GetUtcNow());
         Save(rows); // Verify the bind mount supports atomic replacement before reporting healthy.
+    }
+
+    private static Dictionary<string, StatusRow> Load(string path)
+    {
+        if (!File.Exists(path)) return [];
+        try
+        {
+            var loaded = JsonSerializer.Deserialize(File.ReadAllBytes(path), StatusJson.Default.DictionaryStringStatusRow);
+            if (loaded is null || loaded.Values.Any(row => row is null || row.Pending.Any(note => note is null)))
+                throw new JsonException("Invalid hub status file");
+            return loaded;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            File.Move(path, path + ".bad", overwrite: true);
+            return [];
+        }
     }
 
     public void Receive(SyncRequest request, IEnumerable<string> missingNames)
@@ -60,7 +77,11 @@ internal sealed class StatusStore
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(snapshot, StatusJson.Default.DictionaryStringStatusRow));
+        using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(stream, snapshot, StatusJson.Default.DictionaryStringStatusRow);
+            stream.Flush(flushToDisk: true);
+        }
         File.Move(tmp, path, overwrite: true);
     }
 

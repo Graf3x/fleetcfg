@@ -90,3 +90,13 @@ All seven R9 fixes were confirmed: each original reproduction now passes, and ea
 
 - **S2 (main phase, three hosts):** the detached-console manifest is windowless on every host, so M2 ships **one** console exe and no `fleetcfgw` twin. Rename-swap of the running exe works. M3 must not delete `.prev` in the same run that created it. The time limit doesn't kill children (R7), so 2.3 needs no Job Object.
 - **S1 (steps 1–5):** the fence works, and `FCFG_EDGE_ADDR` is the NAS's address on mini's LAN (the literal is in `local/addresses.md`). The rotation result is still pending.
+
+## Rulings on fable's M2 review (`75c2626`)
+
+| # | Finding | Ruling |
+|---|---|---|
+| R11a | BLOCKING: during an outage, a host with one standing refused target falls back to `LastGoodSha`. That rolls managed files back to an older commit while the run reports exit 0. | Fix. Fall back to the snapshot the ledger was last applied from (`state.Commit`), if it is cached. Use `LastGoodSha` only when it isn't. A host that has never been fully OK still uses its cached applied snapshot. |
+| R11b | NIT 1 promoted (silent drift): on a warm host, a commit whose archive is rejected (a symlink, a name Windows can't use) stays "stale" with exit 0 and no reason. | Fix. Keep the reason and the head SHA in status, and exit 6 (fetch class, below 70). Keep applying the snapshot from R11a. |
+| R11c | NIT 4 promoted (one-liner idempotency): `fleetcfg install` returns Busy at once while a scheduled run is in progress. | Fix. `install` waits up to 30 s for the run lock, the same as the scripts. |
+| R11d | NIT 3: extracted files aren't flushed before the snapshot is published. | Fix, because it's cheap: `Flush(true)` each extracted file before `Directory.Move`. Prune `.stage-*`/`.install-*` folders older than one hour. |
+| — | NIT 2 (linger hint), NIT 5 (CI doesn't run the scripts' update path) | Skip. |

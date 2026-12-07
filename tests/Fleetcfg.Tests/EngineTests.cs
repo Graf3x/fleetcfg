@@ -236,4 +236,27 @@ public class EngineTests
         Assert.Contains(second.Results, r => r.Id == "file:~/x.md" && r.Status == TargetStatus.Updated);
         Assert.Equal("v2", box.ReadHome("x.md"));
     }
+
+    [Fact]
+    public void Only_the_applying_declaration_can_hand_over_and_only_when_it_succeeds()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("settings.json", """{ "theme": "dark" }""");
+        box.RepoFile("fleetcfg.jsonc", """{ "agent": {}, "files": [ { "src": "settings.json", "dest": "~/.t3/userdata/settings.json" } ] }""");
+        MakeEngine(box).Apply(box.Repo, dryRun: false);
+        byte[] before = box.ReadHomeBytes(".t3/userdata/settings.json");
+        box.RepoFile("bad.json", """{ "mcpServers": { "Bad Name": { "transport": { "type": "stdio", "command": "x" } } } }""");
+        box.RepoFile("ok.json", """{ "theme": "light" }""");
+        box.RepoFile("fleetcfg.jsonc", """
+            { "agent": {}, "merges": [
+                { "file": "~/.t3/userdata/settings.json", "fragment": "bad.json", "validate": "t3-settings" },
+                { "file": "~/.t3/userdata/settings.json", "fragment": "ok.json", "when": { "tools": ["codex"] } } ] }
+            """);
+
+        ApplyReport report = MakeEngine(box).Apply(box.Repo, dryRun: false);
+
+        Assert.DoesNotContain(report.Results, r => r.Status == TargetStatus.Removed);
+        Assert.Equal(before, box.ReadHomeBytes(".t3/userdata/settings.json"));
+        Assert.Equal(["file:~/.t3/userdata/settings.json"], StateStore.Load(box.Host()).Targets.Keys);
+    }
 }

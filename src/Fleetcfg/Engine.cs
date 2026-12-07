@@ -49,13 +49,14 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
 
         // A removed file or merge whose destination a new file or merge target takes over is a handover: the old record
         // is released only once the new target has been written, so a refused replacement deletes nothing.
-        var handovers = new Dictionary<string, Removal>(StringComparer.Ordinal);
+        // Keyed by the declaration itself: two declarations can share an id, and only the one that applies hands over.
+        var handovers = new Dictionary<TargetPlan, Removal>(ReferenceEqualityComparer.Instance);
         foreach (Removal rm in plan.Removals)
         {
             TargetPlan? heir = rm.Kind is TargetIds.File or TargetIds.Merge
                 ? plan.Targets.FirstOrDefault(t => t.Applies && DestOf(t) is { } d && host.PathComparer.Equals(d, rm.Dest))
                 : null;
-            if (heir is not null) handovers[heir.Id] = rm;
+            if (heir is not null) handovers[heir] = rm;
         }
 
         // Other removals first: a skill folder that is gone lets go before anything else is written.
@@ -75,7 +76,7 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
 
         foreach (TargetPlan t in plan.Targets)
         {
-            handovers.TryGetValue(t.Id, out Removal? old);
+            handovers.TryGetValue(t, out Removal? old);
             TargetResult r = t.Refusal is { } refusal
                 ? new TargetResult(t.Id, TargetStatus.Refused, refusal)
                 : t.Applies
@@ -93,7 +94,7 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
                 AddPending(pending, T3RestartPending);
             if (old is not null)
             {
-                bool replaced = r.Status is not (TargetStatus.Refused or TargetStatus.Failed);
+                bool replaced = r.Status is TargetStatus.Created or TargetStatus.Updated or TargetStatus.Unchanged;
                 if (replaced) ctx.Disown(old.Id);
                 results.Add(replaced
                     ? new TargetResult(old.Id, TargetStatus.Removed, $"replaced by {t.Id}")

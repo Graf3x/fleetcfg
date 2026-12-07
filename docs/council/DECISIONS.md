@@ -61,3 +61,18 @@ Each ruling resolves an issue raised in `plan-m1.md` ("Design issues") or `plan-
 | R8 | 9. A malformed `state.json` record crashes the run or picks the wrong removal | Fix, minimally. On load, drop any record that is invalid (bad id or kind, null leaf, unsafe destination) and note it. A dropped record has no authority to prune. |
 | R8 | 10. The T3 validator accepts a non-string arg and interpolated `clientSecret` | Fix. Every arg must be a string, and `oauth.clientSecret` must be exactly one `${NAME}` reference (R1). Headers keep interpolation. |
 | R8 | 11. The tool probe treats a failed launch as success | Deferred to M5, where ensures first use the resolver. |
+
+## Rulings on astra's re-check of the R8 fixes (`37dc1de`)
+
+From here on, a review finding is BLOCKING only if a realistic config, or a realistic failure such as a locked file or a crash, makes it do one of three things: lose or corrupt user data, put a config error in the binary-failure exit class, or leave the host silently out of sync. Everything else is a NIT.
+
+| # | Finding | Ruling |
+|---|---|---|
+| R9a | Per-OS declarations sharing one id (`file:~/x` for both Windows and Linux) refuse their own updates | Fix. This is a normal pattern. An id is retained only when none of its declarations applies on this host. |
+| R9b | A skipped declaration releases the old owner | Fix. Only the declaration that applies can hand the destination over, and the old owner is released only on `created`, `updated` or `unchanged`. |
+| R9c | An empty `{}` merge replacing a plain-text file reports `unchanged` | NIT, deferred. Contrived, nothing is lost, and the next run reports `refused`. |
+| R9d | A failed skill takeover leaves the live path empty | Fix. Stage the replacement before moving the old folder, and move the backup back if the final rename fails. |
+| R9e | Replacing a T3 merge with a file loses the restart signal | Fix, simply. Any successful write that changes the bytes of T3's `settings.json` sets `t3: restart pending`, whatever kind of target made it. |
+| R9f | An empty member name inside an array element is accepted | Fix. Member-name validation goes through arrays and wholly owned objects. |
+| R9g | One bad leaf (`[42]`) throws away the whole ledger | Fix. Read records one at a time and drop only the bad one. |
+| R9h | `"clientSecret": null` is accepted | Fix. A clientSecret that is present must be exactly one reference. |

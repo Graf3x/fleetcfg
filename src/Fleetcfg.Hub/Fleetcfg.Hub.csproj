@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <Compile Include="../Fleetcfg/SyncWire.cs" Link="SyncWire.cs" />
+  </ItemGroup>
+</Project>

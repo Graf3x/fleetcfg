@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Fleetcfg/Fleetcfg.csproj" />
+    <Project Path="src/Fleetcfg.Hub/Fleetcfg.Hub.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Fleetcfg.TestHelper/Fleetcfg.TestHelper.csproj" />

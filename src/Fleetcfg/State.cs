@@ -38,6 +38,10 @@ public sealed class State
 
     public List<TargetResult> Results { get; set; } = [];
     public List<string> Pending { get; set; } = [];
+
+    /// <summary>Records Load dropped as invalid, as "skipped" results for the report. Never written.</summary>
+    [JsonIgnore]
+    public List<TargetResult> Dropped { get; set; } = [];
 }
 
 [JsonSourceGenerationOptions(
@@ -72,18 +76,46 @@ public static class StateStore
         JsonSerializer.Deserialize(JsonSerializer.SerializeToUtf8Bytes(state, StateJsonContext.Default.State), StateJsonContext.Default.State)!;
 
     /// <summary>
-    /// Re-keys Targets with the host's path comparer (ignoring case on Windows) and drops null entries a hand-edited
-    /// file may contain. If two ids differ only by case on Windows, the first one wins.
+    /// Re-keys Targets with the host's path comparer (ignoring case on Windows) and drops records a hand-edited or
+    /// damaged file may contain: null, a bad id or kind, an unsafe destination, or a leaf that isn't a JSON Pointer.
+    /// A dropped record is noted in Dropped and has no authority to prune anything. If two ids differ only by case on
+    /// Windows, the first one wins.
     /// </summary>
     internal static State ForHost(State state, HostContext host)
     {
         var targets = new Dictionary<string, TargetState>(host.PathComparer);
+        state.Dropped = [];
         foreach ((string id, TargetState? t) in state.Targets)
-            if (t is not null) targets.TryAdd(id, t);
+        {
+            if (Invalid(id, t) is { } why)
+                state.Dropped.Add(new TargetResult(id, TargetStatus.Skipped, $"ignored invalid state.json record: {why}"));
+            else
+                targets.TryAdd(id, t!);
+        }
         state.Targets = targets;
         state.Results = [.. state.Results.Where(r => r is not null)];
         state.Pending = [.. state.Pending.Where(p => p is not null)];
         return state;
+    }
+
+    private static string? Invalid(string id, TargetState? t)
+    {
+        if (t is null) return "the record is null";
+        int colon = id.IndexOf(':');
+        if (colon <= 0) return "not a target id";
+        string kind = id[..colon], tilde = id[(colon + 1)..];
+        if (kind is not (TargetIds.File or TargetIds.Merge or TargetIds.Skill)) return $"unknown kind \"{kind}\"";
+        if (t.Kind != kind) return $"kind \"{t.Kind}\" doesn't match the id";
+        try
+        {
+            if (TildePath.Normalize(tilde) != tilde) return "the destination is not a normalized ~/ path";
+        }
+        catch (ManifestException)
+        {
+            return "the destination is not a safe ~/ path";
+        }
+        if (t.Leaves?.Any(l => l is null || l.Length < 2 || l[0] != '/') == true) return "a leaf is null or not a JSON Pointer";
+        return null;
     }
 
     public static void Save(HostContext host, State state) =>

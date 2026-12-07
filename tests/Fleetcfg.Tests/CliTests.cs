@@ -180,4 +180,22 @@ public class CliTests
         Assert.False(File.Exists(box.HomePath("c.json")));
         Assert.False(File.Exists(box.HomePath(".fleetcfg/state.json")));
     }
+
+    [Fact]
+    public void An_invalid_state_record_is_ignored_noted_and_prunes_nothing()
+    {
+        using var box = new Sandbox();
+        box.RepoFile("fleetcfg.jsonc", """{ "agent": {} }""");
+        box.HomeFile("c.json", """{ "a": 1 }""");
+        box.HomeFile(".fleetcfg/state.json", """
+            { "targets": { "file:~/c.json": { "kind": "merge", "leaves": [null] } } }
+            """);
+
+        var (code, output, _) = Run(box, "apply", "--from-dir", box.Repo, "--home", box.Home);
+
+        Assert.Equal(ExitCodes.Ok, code);
+        Assert.Contains("file:~/c.json", output);
+        Assert.Contains("invalid state.json record", output);
+        Assert.Equal("""{ "a": 1 }""", box.ReadHome("c.json"));
+    }
 }

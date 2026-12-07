@@ -61,4 +61,27 @@ public class StateStoreTests
         Assert.Equal("file", a.Targets["file:~/a"].Kind);
         Assert.Single(a.Targets);
     }
+
+    [Fact]
+    public void Invalid_records_are_dropped_on_load_and_noted()
+    {
+        using var box = new Sandbox();
+        box.HomeFile(".fleetcfg/state.json", """
+            { "targets": {
+                "merge:~/ok.json":     { "kind": "merge", "leaves": ["/a"] },
+                "merge:~/null.json":   { "kind": "merge", "leaves": ["/a", null] },
+                "merge:~/root.json":   { "kind": "merge", "leaves": ["/"] },
+                "file:~/kind.json":    { "kind": "merge" },
+                "dir:~/x":             { "kind": "dir" },
+                "nonsense":            { "kind": "file" },
+                "file:~/../escape.md": { "kind": "file" },
+                "file:/etc/passwd":    { "kind": "file" } } }
+            """);
+
+        State s = StateStore.Load(box.Host());
+
+        Assert.Equal(["merge:~/ok.json"], s.Targets.Keys);
+        Assert.Equal(7, s.Dropped.Count);
+        Assert.Contains(s.Dropped, d => d.Id == "merge:~/null.json" && d.Status == TargetStatus.Skipped);
+    }
 }

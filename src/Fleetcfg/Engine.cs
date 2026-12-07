@@ -44,7 +44,7 @@ public sealed class Engine(HostContext host, TimeProvider clock, IToolProbe prob
         next.Commit = commit ?? previous.Commit;
         next.AppliedAt = now;
         var ctx = new ApplyContext(host, new Backups(host, now), next, dryRun);
-        var results = new List<TargetResult>();
+        var results = new List<TargetResult>(previous.Dropped);
         var pending = new List<string>();
 
         // A removed file or merge whose destination a new file or merge target takes over is a handover: the old record

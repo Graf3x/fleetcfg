@@ -12,9 +12,9 @@ Filled in last (plan-m0 Task 13). One sentence per row, stated as a fact.
 |---|---|---|
 | `FCFG_EDGE_ADDR` | S1 | `<edge-addr>`: the NAS's address on mini's LAN. The fence works (2026-12-06). |
 | What delivers a rotated key to a running app | S1 |  |
-| Windowless approach on Windows | S2 |  |
-| Does the task time limit kill child processes | S2 |  |
-| Rename-swap of a running exe | S2 |  |
+| Windowless approach on Windows | S2 | One console exe with the `consoleAllocationPolicy=detached` manifest. It had no console on all three hosts, and all three are on a build that supports the policy. The WinExe twin also works and is not needed. |
+| Does the task time limit kill child processes | S2 | No, on all three hosts. Task Scheduler ends the task's own process only (ruling R7). |
+| Rename-swap of a running exe | S2 | Works on all three hosts. Overwriting the running exe is refused, renaming it is allowed, and the new file runs while the old process finishes. Deleting the renamed file while it still runs is refused, so M3 must not delete `.prev` in the run that created it. |
 | Workers start the task by themselves after a reboot | S2 |  |
 | Containers reach the internal names unaided | S3 |  |
 | `linux-arm64` build needed now | S4 |  |
@@ -87,28 +87,38 @@ Bundle changes Fleet required, if any: none. The bundle in `spikes/s1/` deployed
 
 ## S2 · Scheduled task instead of a daemon
 
+The `main` phase ran on all three hosts on 2026-12-06, 18:22–18:31 PST, from the published `spike-m0` assets, started with `-Detach`. Times below are local time of day. The reboot and the `afterboot` phase have not run yet: the tasks are still registered on lainskylake and minisserver and fire once a minute until then. navistudio was cleaned up.
+
 | Check | navistudio | lainskylake | minisserver |
 |---|---|---|---|
-| `windows` | | | |
-| `manifestPolicySupported` | | | |
-| `elevated` | | | |
-| `autoAdminLogon` | | | |
-| `register` (three exit codes) | | | |
-| `runs.console` count / attached | | | |
-| `runs.detached` count / attached | | | |
-| `runs.winexe` count / attached | | | |
-| Windows seen on screen | | not watched | not watched |
-| `hang.detached` `hangStarted` / `nextTickAt` | | | |
-| `hang.detached` parent before / after, child after | | | |
-| `hang.winexe` `hangStarted` / `nextTickAt` | | | |
-| `hang.winexe` parent before / after, child after | | | |
-| `lastResultAfterKill` | | | |
-| `nextTickRanAfterKill` | | | |
-| `rename.overwriteRunningExe` | | | |
-| `rename.renameWhileRunning` | | | |
-| `rename.deletePrevWhileRunning` | | | |
-| `rename.newBinaryRanAfterSwap` / `oldProcessFinished` | | | |
-| `firstRunAfterBoot` (seconds, per variant) | not rebooted | | |
+| `windows` (the registry name says "Windows 10" on Windows 11) | Pro 25H2, build 26200.8875 | Enterprise 26H2, build 26300.10075 | Pro 25H2, build 26200.9974 |
+| `manifestPolicySupported` | true | true | true |
+| `elevated` | false | false | false |
+| `autoAdminLogon` | `0` | not set | `1` |
+| `register` (three exit codes) | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+| `runs.console` count / attached / visible | 3 / 1 / False,True | 3 / 1 / False | 3 / 1 / False,True |
+| `runs.detached` count / attached / visible | 3 / 0 / False | 3 / 0 / False | 3 / 0 / False |
+| `runs.winexe` count / attached / visible | 3 / 0 / False | 3 / 0 / False | 3 / 0 / False |
+| Windows seen on screen | not watched | not watched | not watched |
+| `hang.detached` `hangStarted` / `nextTickAt` | 18:26:01 / 18:29:01 | 18:26:01 / 18:28:01 | 18:26:01 / 18:29:01 |
+| `hang.detached` parent before / after, child after | true / false, child true | true / false, child true | true / false, child true |
+| `hang.winexe` `hangStarted` / `nextTickAt` | 18:26:01 / 18:29:01 | 18:26:01 / 18:28:01 | 18:26:01 / 18:28:01 |
+| `hang.winexe` parent before / after, child after | true / false, child true | true / false, child true | true / false, child true |
+| `lastResultAfterKill` (detached / winexe) | 0 / 0 | 0 / 0 | 0 / 0 |
+| `nextTickRanAfterKill` (detached / winexe) | true / true | true / true | true / true |
+| `rename.overwriteRunningExe` | refused | refused | refused |
+| `rename.renameWhileRunning` | ok | ok | ok |
+| `rename.deletePrevWhileRunning` | refused | refused | refused |
+| `rename.newBinaryRanAfterSwap` / `oldProcessFinished` | true / true | true / true | true / true |
+| `firstRunAfterBoot` (seconds, per variant) | not rebooted | waiting for the reboot | waiting for the reboot |
+
+What the table says:
+
+- Every check passes on every host except "the limit kills the child". The hung run's child process outlived the 2-minute limit on all three hosts, for both windowless variants. Ruling R7 already covers this.
+- The measure is valid on all three hosts: the control had a console (`attached` 1), and both candidates had none (`attached` 0, console handle `0x0`). Nobody watched a screen. On navistudio and minisserver the control's own console window reported itself visible in at least one run; on lainskylake it never did.
+- After the limit ended the hung run, the next normal run started two or three minutes after the hung one began. Which of the two depends on where the kill falls against the one-minute schedule.
+- `lastResultAfterKill` is 0 because a normal run had already finished by the time it was read. It says nothing about the kill.
+- Step 3 of the runbook (the S5 briefs D1–D3 on lainskylake before its reboot) was not run. It needs the owner's T3 steps from Task 12 Part A first. S5 will ask for its own T3 restart on lainskylake.
 
 ## S3 · Bootstrap with no credentials
 

@@ -54,7 +54,8 @@ internal static class RunCycle
         int code;
         try
         {
-            var snapshot = cache.FetchAsync(state.LastGoodSha).GetAwaiter().GetResult();
+            string? fallback = cache.IsCached(state.Commit) ? state.Commit : state.LastGoodSha;
+            var snapshot = cache.FetchAsync(fallback).GetAwaiter().GetResult();
             state.AttemptedSha = snapshot.Sha;
             var update = new ReleaseUpdate(Http, services.ReleaseBase);
             var staged = update.Prepare(host, snapshot, state, BuildInfo.Version).GetAwaiter().GetResult();
@@ -71,7 +72,7 @@ internal static class RunCycle
         catch (ManifestException e) { state.RunNote = e.Message; code = ExitCodes.Invalid; }
 
         StateStore.Save(host, state);
-        string summary = $"{services.Clock.GetUtcNow():O} run exit={code} attempted={state.AttemptedSha ?? "-"} applied={state.LastGoodSha ?? "-"}";
+        string summary = $"{services.Clock.GetUtcNow():O} run exit={code} attempted={state.AttemptedSha ?? "-"} applied={state.Commit ?? "-"}";
         (code == 0 ? stdout : stderr).WriteLine($"{summary} {state.RunNote}");
         string log = Path.Combine(host.StateDir, "log.txt");
         if (File.Exists(log) && new FileInfo(log).Length + summary.Length + 2 > 1024 * 1024)
@@ -116,7 +117,7 @@ internal static class RunCycle
                 state.PreviousGoodSha = state.LastGoodSha;
                 state.LastGoodSha = snapshot.Sha;
             }
-            state.RunNote = snapshot.Stale ? "stale: using last-good snapshot" : report.Ok ? "applied" : "target errors";
+            state.RunNote = snapshot.Stale ? "stale: using cached snapshot" : report.Ok ? "applied" : "target errors";
             SnapshotCache.Prune(Path.Combine(host.StateDir, "repo"), snapshot.Sha, report.Ok ? state.PreviousGoodSha : state.LastGoodSha);
             string? issue = delivery.Problem;
             bool t3Refused = report.Results.Any(r => r.Status is TargetStatus.Failed or TargetStatus.Refused &&

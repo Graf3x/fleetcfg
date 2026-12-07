@@ -4,6 +4,43 @@ namespace Fleetcfg.Tests;
 
 public class RunCycleTests
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void OutageAfterPartialApplyKeepsNewestAppliedConfig(bool hadGood, bool appliedIsCached)
+    {
+        using var box = new Sandbox();
+        using var forge = new FixtureForge();
+        var services = new CliServices(_ => box.Host(), TimeProvider.System, new FakeProbe()) { Repository = forge.Repo };
+        int Run() => Cli.Run(["run"], TextWriter.Null, TextWriter.Null, services);
+        const string first = """{"agent":{},"files":[{"src":"note","dest":"~/note"}]}""";
+        const string second = """
+            {"agent":{},"files":[{"src":"note","dest":"~/note"},{"src":"extra","dest":"~/extra"}],
+             "merges":[{"file":"~/settings.json","fragment":"fragment"}]}
+            """;
+        string good = forge.Sha;
+        if (hadGood)
+        {
+            forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", first), ("s/note", "v1"));
+            Assert.Equal(0, Run());
+        }
+        box.HomeFile("settings.json", "{user-edited");
+        forge.Sha = new string('b', 40);
+        forge.Archive = FixtureForge.Pack(("s/fleetcfg.jsonc", second), ("s/note", "v2"),
+            ("s/extra", "new"), ("s/fragment", """{"a":1}"""));
+        Assert.Equal(ExitCodes.TargetErrors, Run());
+        Assert.Equal(forge.Sha, StateStore.Load(box.Host()).Commit);
+        if (!appliedIsCached)
+            File.Delete(box.HomePath($".fleetcfg/repo/{forge.Sha}/fleetcfg.jsonc"));
+        forge.Offline = true;
+        box.HomeFile("note", "drift");
+        Assert.Equal(appliedIsCached ? ExitCodes.TargetErrors : ExitCodes.Ok, Run());
+        Assert.Equal(appliedIsCached ? "v2" : "v1", box.ReadHome("note"));
+        Assert.Equal(appliedIsCached, File.Exists(box.HomePath("extra")));
+        Assert.Equal(appliedIsCached ? forge.Sha : good, StateStore.Load(box.Host()).Commit);
+    }
+
     [Fact]
     public void RepairsUnchangedAndOfflineThenRejectsInvalidRevision()
     {

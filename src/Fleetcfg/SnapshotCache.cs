@@ -13,7 +13,9 @@ internal sealed class SnapshotCache(HttpClient http, Uri repository, string root
     public const string DefaultRepository = "https://git.int.graf3x.com/grafex/agent-config";
     internal static bool IsSha(string? s) => s is { Length: 40 or 64 } && s.All(char.IsAsciiHexDigit);
 
-    public async Task<Snapshot> FetchAsync(string? lastGood, CancellationToken ct = default)
+    internal bool IsCached(string? sha) => IsSha(sha) && File.Exists(Path.Combine(root, sha!, ManifestLoader.FileName));
+
+    public async Task<Snapshot> FetchAsync(string? fallback, CancellationToken ct = default)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(1));
@@ -48,8 +50,8 @@ internal sealed class SnapshotCache(HttpClient http, Uri repository, string root
         catch (Exception ex) when (!ct.IsCancellationRequested &&
             ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)
         {
-            if (IsSha(lastGood) && File.Exists(Path.Combine(root, lastGood!, ManifestLoader.FileName)))
-                return new Snapshot(lastGood!, Path.Combine(root, lastGood!), Stale: true);
+            if (IsCached(fallback))
+                return new Snapshot(fallback!, Path.Combine(root, fallback!), Stale: true);
             throw new SnapshotException("Config snapshot unavailable: " + ex.Message, ex);
         }
     }

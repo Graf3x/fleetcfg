@@ -100,3 +100,13 @@ All seven R9 fixes were confirmed: each original reproduction now passes, and ea
 | R11c | NIT 4 promoted (one-liner idempotency): `fleetcfg install` returns Busy at once while a scheduled run is in progress. | Fix. `install` waits up to 30 s for the run lock, the same as the scripts. |
 | R11d | NIT 3: extracted files aren't flushed before the snapshot is published. | Fix, because it's cheap: `Flush(true)` each extracted file before `Directory.Move`. Prune `.stage-*`/`.install-*` folders older than one hour. |
 | — | NIT 2 (linger hint), NIT 5 (CI doesn't run the scripts' update path) | Skip. |
+
+## Rulings on opus's M3 review (`8644504`)
+
+| # | Finding | Ruling |
+|---|---|---|
+| R12a | BLOCKING: a pin that fails or can't be reached stops all config sync, and after a revert the restored binary never syncs again | Fix. A `ReleaseException` from `Prepare` records the note and still runs `ApplySnapshot` with the current binary. The schema gate still stops a schema that's too new. If the update failed, the run exits 7 even when the apply succeeded. |
+| R12b | BLOCKING: transient or config-caused candidate failures blacklist a good release, and a launch failure counts as a binary failure | Fix. Set `FailedPin` only for a checksum mismatch, or a selftest exit ≥70 from a process that actually started. Selftest exits 1–69 mean "retry next run". `BoundedProcess` reports a launch failure separately (IOException), not as 70. A launch failure at selftest means retry. At trial, swap back with no strike and no `FailedPin`. |
+| R12c | NIT 3: a dropped download's plain IOException escapes `Prepare` with exit 5 and no note | Fix, it's cheap: wrap it as a retryable `ReleaseException`. |
+| R12d | NIT 1: the trial limit is a fixed 2 minutes | Deferred to M5. Revisit when ensures run inside the trial; hub sync in M4 is fast. |
+| — | NIT 2 (the install scripts fetch `releases/latest`), NIT 4 (leftover `.retired`/`.older` files) | Skip. Releases are only marked latest after CI passes, and the first run moves the host to the pin anyway. |

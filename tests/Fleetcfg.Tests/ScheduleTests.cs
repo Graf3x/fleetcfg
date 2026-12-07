@@ -5,6 +5,26 @@ namespace Fleetcfg.Tests;
 public class ScheduleTests
 {
     [Fact]
+    public async Task InstallWaitsUntilTheActiveRunReleasesItsLock()
+    {
+        using var box = new Sandbox();
+        var host = box.Host("linux");
+        // Stop before invoking systemctl, even on a machine that has a real user timer.
+        box.HomeFile(".config", "occupied");
+        using var active = RunLock.TryAcquire(host);
+        Assert.NotNull(active);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var services = new CliServices(_ => { entered.SetResult(); return host; }, TimeProvider.System, new FakeProbe());
+        var install = Task.Run(() => Cli.Run(["install"], TextWriter.Null, TextWriter.Null, services),
+            TestContext.Current.CancellationToken);
+        await entered.Task.WaitAsync(TestContext.Current.CancellationToken);
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.False(install.IsCompleted);
+        active.Dispose();
+        Assert.Equal(ExitCodes.HostIo, await install.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public void TaskSpecUsesInteractiveSidAndFiveMinuteRepeat()
     {
         string exe = @"C:\a & b\fleetcfg.exe";

@@ -108,7 +108,7 @@ internal sealed class Schedule(HostContext host, Func<string, string[], (int Cod
     {
         if (args.Length != 0) { stderr.WriteLine(Cli.Usage); return ExitCodes.Invalid; }
         var host = services.DetectHost(null);
-        using var held = RunLock.TryAcquire(host);
+        using var held = install ? RunLock.WaitFor(host, TimeSpan.FromSeconds(30)) : RunLock.TryAcquire(host);
         if (held is null) { stderr.WriteLine("fleetcfg is busy"); return ExitCodes.Busy; }
         var schedule = new Schedule(host, Command);
         if (install) stdout.WriteLine(schedule.Install());

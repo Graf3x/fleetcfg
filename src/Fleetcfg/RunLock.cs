@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Fleetcfg;
 
 /// <summary>
@@ -24,6 +26,18 @@ public sealed class RunLock : IDisposable
         catch (IOException e) when ((e.HResult & 0xffff) is 11 or 32 or 33) // EAGAIN or Win32 sharing/lock violation
         {
             return null;
+        }
+    }
+
+    internal static RunLock? WaitFor(HostContext host, TimeSpan timeout)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            var held = TryAcquire(host);
+            var remaining = timeout - elapsed.Elapsed;
+            if (held is not null || remaining <= TimeSpan.Zero) return held;
+            Thread.Sleep(TimeSpan.FromMilliseconds(Math.Min(200, remaining.TotalMilliseconds)));
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Fleetcfg;
@@ -56,14 +57,36 @@ public static class StateStore
 {
     public static string PathFor(HostContext host) => Path.Combine(host.StateDir, "state.json");
 
-    /// <summary>Missing or unreadable state means "fleetcfg owns nothing yet".</summary>
+    /// <summary>
+    /// Missing or unreadable state means "fleetcfg owns nothing yet". Target records are read one at a time, so a
+    /// record that doesn't deserialize is dropped (and noted) without losing the rest of the ledger.
+    /// </summary>
     public static State Load(HostContext host)
     {
         string path = PathFor(host);
         if (!File.Exists(path)) return new State();
         try
         {
-            return ForHost(JsonSerializer.Deserialize(File.ReadAllBytes(path), StateJsonContext.Default.State) ?? new State(), host);
+            if (JsonNode.Parse(File.ReadAllBytes(path), documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false })
+                is not JsonObject root) return new State();
+            JsonNode? records = root["targets"];
+            root.Remove("targets");
+            State state = root.Deserialize(StateJsonContext.Default.State) ?? new State();
+            var unreadable = new List<TargetResult>();
+            foreach ((string id, JsonNode? record) in records as JsonObject ?? [])
+            {
+                try
+                {
+                    state.Targets[id] = record?.Deserialize(StateJsonContext.Default.TargetState)!; // null: ForHost drops it
+                }
+                catch (JsonException e)
+                {
+                    unreadable.Add(new TargetResult(id, TargetStatus.Skipped, $"ignored invalid state.json record: {e.Message}"));
+                }
+            }
+            state = ForHost(state, host);
+            state.Dropped.AddRange(unreadable);
+            return state;
         }
         catch (JsonException)
         {

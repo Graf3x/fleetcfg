@@ -84,4 +84,22 @@ public class StateStoreTests
         Assert.Equal(7, s.Dropped.Count);
         Assert.Contains(s.Dropped, d => d.Id == "merge:~/null.json" && d.Status == TargetStatus.Skipped);
     }
+
+    [Fact]
+    public void A_record_that_does_not_deserialize_is_dropped_alone()
+    {
+        using var box = new Sandbox();
+        box.HomeFile(".fleetcfg/state.json", """
+            { "commit": "abc123", "targets": {
+                "file:~/a.md":     { "kind": "file" },
+                "merge:~/b.json":  { "kind": "merge", "leaves": [42] },
+                "merge:~/c.json":  { "kind": "merge", "leaves": ["/x"] } } }
+            """);
+
+        State s = StateStore.Load(box.Host());
+
+        Assert.Equal("abc123", s.Commit);
+        Assert.Equal(["file:~/a.md", "merge:~/c.json"], s.Targets.Keys);
+        Assert.Contains(s.Dropped, d => d.Id == "merge:~/b.json" && d.Status == TargetStatus.Skipped);
+    }
 }

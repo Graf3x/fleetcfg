@@ -1,0 +1,12 @@
+{
+  // CI smoke fixture: exercised by the published AOT binary, so every JSON path runs without reflection.
+  "agent": { "version": "0.1.0", "schema": 1 },
+  "files": [
+    { "src": "instructions/AGENTS.md", "dest": "~/.claude/rules/fleetcfg-agents.md" },
+  ],
+  "skills": { "src": "skills", "to": { "claude": "~/.claude/skills" } },
+  "merges": [
+    { "file": "~/.claude/settings.json", "fragment": "fragments/claude-settings.json" },
+    { "file": "~/.t3/userdata/settings.json", "fragment": "fragments/t3-settings.json", "validate": "t3-settings" },
+  ],
+}

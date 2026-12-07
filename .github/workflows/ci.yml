@@ -53,6 +53,13 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $v) { throw "fleetcfg --version failed" }
           Write-Host "version: $v"
           Copy-Item out/fleetcfg.exe fleetcfg-win-x64.exe
+      - name: Apply the smoke fixture twice
+        shell: bash
+        run: |
+          home="$RUNNER_TEMP/smoke-home"
+          ./out/fleetcfg.exe apply --from-dir tests/fixtures/smoke-repo --home "$home"
+          ./out/fleetcfg.exe apply --from-dir tests/fixtures/smoke-repo --home "$home" | tee second.txt
+          grep -q "4 targets: 4 unchanged" second.txt
       - uses: actions/upload-artifact@v4
         with:
           name: fleetcfg-win-x64
@@ -80,6 +87,13 @@ jobs:
           ldd --version | head -1
           ldd out/fleetcfg
           cp out/fleetcfg fleetcfg-linux-x64
+      - name: Apply the smoke fixture twice
+        shell: bash
+        run: |
+          home="$RUNNER_TEMP/smoke-home"
+          ./out/fleetcfg apply --from-dir tests/fixtures/smoke-repo --home "$home"
+          ./out/fleetcfg apply --from-dir tests/fixtures/smoke-repo --home "$home" | tee second.txt
+          grep -q "4 targets: 4 unchanged" second.txt
       - uses: actions/upload-artifact@v4
         with:
           name: fleetcfg-linux-x64

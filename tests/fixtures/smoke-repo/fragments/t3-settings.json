@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "smoke": {
+      "enabled": true,
+      "transport": {
+        "type": "stdio",
+        "command": "npx",
+        "args": ["-y", "smoke-server"],
+        "env": [ { "name": "SMOKE_TOKEN", "value": "${SMOKE_TOKEN}", "sensitive": false } ]
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+bin/
+obj/
+out/
+dist/
+dl/
+local/
+.vs/
+*.user
+TestResults/
+__pycache__/

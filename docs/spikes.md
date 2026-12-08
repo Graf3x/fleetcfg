@@ -11,7 +11,7 @@ Filled in last (plan-m0 Task 13). One sentence per row, stated as a fact.
 | Decision | From | Result |
 |---|---|---|
 | `FCFG_EDGE_ADDR` | S1 | `<edge-addr>`: the NAS's address on mini's LAN. The fence works (2026-12-06). |
-| What delivers a rotated key to a running app | S1 |  |
+| What delivers a rotated key to a running app | S1 | Setting the key. Fleet redeploys every app the key is granted to as part of the set; no restart or redeploy by anyone else is needed. Seen on the `/keys` page; `fleet-key set` was not run. |
 | Windowless approach on Windows | S2 | One console exe with the `consoleAllocationPolicy=detached` manifest. It had no console on all three hosts, and all three are on a build that supports the policy. The WinExe twin also works and is not needed. |
 | Does the task time limit kill child processes | S2 | No, on all three hosts. Task Scheduler ends the task's own process only (ruling R7). |
 | Rename-swap of a running exe | S2 | Works on all three hosts. Overwriting the running exe is refused, renaming it is allowed, and the new file runs while the old process finishes. Deleting the renamed file while it still runs is refused, so M3 must not delete `.prev` in the run that created it. |
@@ -29,6 +29,8 @@ Filled in last (plan-m0 Task 13). One sentence per row, stated as a fact.
 ## Design changes
 
 One line per sentence of the design that a result changed, with the spike that changed it. "None" if none.
+
+- Hub section, "Rotation" (S1): "`fleet-key set`, then whichever Fleet action delivers the new value" becomes "set the key; Fleet redeploys the hub with the new value by itself". The M4 acceptance line loses "(and the restart or redeploy S1 identified)". Task 13 applies this to the design.
 
 ## Measured before the spikes (navistudio, 2026-12-06)
 
@@ -50,7 +52,7 @@ One line per sentence of the design that a result changed, with the spike that c
 
 ## S1 · Edge fence and key rotation
 
-Echo app `fcfg-echo` on Fleet host `mini`, port 20900. Steps 1–5 ran on 2026-12-06. The owner approved the canary key on 2026-12-07 04:37Z, and the app had the value when next checked (2026-12-08). The rotation itself (step 6, from its second line) waits for the owner to set a new value.
+Echo app `fcfg-echo` on Fleet host `mini`, port 20900. Steps 1–5 ran on 2026-12-06. The owner approved the canary key on 2026-12-07 and set a new value on 2026-12-08 (step 6). The app was removed afterwards (step 7); the owner can delete the key `FCFG_CANARY`.
 
 The forwarding headers were the same in every edge request: `X-Forwarded-For: <docker-gateway>`, `X-Forwarded-Proto: https`, `X-Forwarded-Host: fcfg-echo.int.graf3x.com`, `Via: 1.1 Caddy`, `Host: fcfg-echo.int.graf3x.com`.
 
@@ -78,19 +80,29 @@ Fence result: **works, with E = `<edge-addr>`.** Every edge request had that one
 | 0. Key requested, not approved (2026-12-06) | `"set": false` | 2026-12-07T02:23:59Z |
 | 0a. Owner approved the request; app found stopped, then `start_app` (2026-12-08) | `b3a4bd1d` (set, 32 characters) | 2026-12-08T21:55:32Z |
 | 1. Before (after a `deploy_app` that added a restart policy) | `b3a4bd1d` (set, 32 characters) | 2026-12-08T21:56:08Z |
-| 2. Owner set a new value, no other action | | |
-| 3. After `restart_app` | | |
-| 4. After `deploy_app` (only if step 3 did not change it) | | |
+| 2. Owner set a new value on the `/keys` page, no agent action | `8d1127c0` (set, 33 characters) | 2026-12-08T23:24:16Z |
+| 3. After `restart_app` | not run: step 2 already changed it | n/a |
+| 4. After `deploy_app` (only if step 3 did not change it) | not run | n/a |
 
-A new value for a Fleet key reaches a running app after:
+A new value for a Fleet key reaches a running app after: **nothing more. Setting the key is the whole rotation.** Fleet redeploys every app the key is granted to as part of the set, and the app's container is created again with the new value.
 
-How the first value arrived (rows 0 to 0a):
+The evidence is Fleet's own ops log, which records each step:
 
-- Nothing in this runbook deployed the app between the approval and the check. When checked, the container was stopped, and `start_app` alone brought it up with the value set.
-- The container that `start_app` started was not the one from 2026-12-06. Its log held four health-check lines and none of that day's requests, so something had created it afresh after them. The likely reading is that Fleet redeploys an app by itself when the owner approves a key it asked for. This was not watched as it happened; the rotation rows will show whether setting a new value does the same.
-- The edge requests still arrive from `<edge-addr>` two days and one Docker restart on mini later.
+| Time (UTC) | Ops log entry | What the echo showed |
+|---|---|---|
+| 2026-12-07 04:37 | "owner key FCFG_CANARY generated and granted to fcfg-echo", "key FCFG_CANARY for fcfg-echo approved" | |
+| 2026-12-07 04:38 | "deployed fcfg-echo holding owner keys FCFG_CANARY", with no deployer named | not read at the time; `b3a4bd1d` when read on 2026-12-08 |
+| 2026-12-08 21:56 | "deployed fcfg-echo holding owner keys FCFG_CANARY", by the owner's account (the agent's `deploy_app` that added the restart policy) | `b3a4bd1d`, unchanged |
+| 2026-12-08 23:24 | "owner key FCFG_CANARY set …; redeployed fcfg-echo" and, in the same second, "deployed fcfg-echo holding owner keys FCFG_CANARY", with no deployer named | `8d1127c0`, `container_started` 23:24:16Z |
 
-Why the app was stopped: its container had exited with code 137 about 36 hours before the check, and another app on mini showed "Up 36 hours" at the same moment. Docker on mini restarted then, and the spike's `compose.yaml` had no restart policy, so the echo stayed down. It now has `restart: unless-stopped`. The hub's bundle needs the same line, or a restart of mini takes the hub down until someone starts it.
+- **Approving a requested key** makes Fleet deploy the app by itself, one minute later. Nobody else deployed it then.
+- **Setting a new value** makes Fleet redeploy the app by itself. The owner saw "fcfg-echo: ok - redeployed" when setting the value, and the log shows exactly one deploy at that time, recorded as part of the set. So there was no second, separate redeploy to confuse the reading. Fleet's log shows the same pairing for another app's keys on 2026-12-07.
+- **Not tested:** `fleet-key set` on the mini-PC. Both sets were made on the `/keys` page. The log wording ("set …; redeployed …") belongs to the set itself, so the command line very likely does the same, but nobody ran it here.
+- **Not tested:** whether `restart_app` alone would deliver a new value. It never came to that, and nothing depends on it.
+- **Cost of a rotation:** the app's container is replaced, so the hub is down for some seconds each time a key it holds is set. Agents get an error for that cycle and succeed on the next.
+- The edge requests still arrived from `<edge-addr>` two days and one Docker restart on mini later.
+
+Why the app was found stopped on 2026-12-08: its container had exited with code 137 about 36 hours earlier, and another app on mini showed "Up 36 hours" at the same moment. Docker on mini restarted then, and the spike's `compose.yaml` had no restart policy, so the echo stayed down until `start_app`. `deploy/hub/compose.yaml` already has `restart: unless-stopped`; keep it.
 
 Bundle changes Fleet required, if any: none. The bundle in `spikes/s1/` deployed as written, with the key request still open (the variable is empty until the owner approves). The restart policy was added later, for the reason above; Fleet did not ask for it.
 

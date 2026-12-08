@@ -50,7 +50,7 @@ One line per sentence of the design that a result changed, with the spike that c
 
 ## S1 · Edge fence and key rotation
 
-Echo app `fcfg-echo` on Fleet host `mini`, port 20900. Steps 1–5 ran on 2026-12-06. The rotation (step 6) waits for the owner to approve the canary key.
+Echo app `fcfg-echo` on Fleet host `mini`, port 20900. Steps 1–5 ran on 2026-12-06. The owner approved the canary key on 2026-12-07 04:37Z, and the app had the value when next checked (2026-12-08). The rotation itself (step 6, from its second line) waits for the owner to set a new value.
 
 The forwarding headers were the same in every edge request: `X-Forwarded-For: <docker-gateway>`, `X-Forwarded-Proto: https`, `X-Forwarded-Host: fcfg-echo.int.graf3x.com`, `Via: 1.1 Caddy`, `Host: fcfg-echo.int.graf3x.com`.
 
@@ -76,14 +76,23 @@ Fence result: **works, with E = `<edge-addr>`.** Every edge request had that one
 | Rotation step | `sha256_8` | `container_started` |
 |---|---|---|
 | 0. Key requested, not approved (2026-12-06) | `"set": false` | 2026-12-07T02:23:59Z |
-| 1. Before | | |
+| 0a. Owner approved the request; app found stopped, then `start_app` (2026-12-08) | `b3a4bd1d` (set, 32 characters) | 2026-12-08T21:55:32Z |
+| 1. Before (after a `deploy_app` that added a restart policy) | `b3a4bd1d` (set, 32 characters) | 2026-12-08T21:56:08Z |
 | 2. Owner set a new value, no other action | | |
 | 3. After `restart_app` | | |
 | 4. After `deploy_app` (only if step 3 did not change it) | | |
 
 A new value for a Fleet key reaches a running app after:
 
-Bundle changes Fleet required, if any: none. The bundle in `spikes/s1/` deployed as written, with the key request still open (the variable is empty until the owner approves).
+How the first value arrived (rows 0 to 0a):
+
+- Nothing in this runbook deployed the app between the approval and the check. When checked, the container was stopped, and `start_app` alone brought it up with the value set.
+- The container that `start_app` started was not the one from 2026-12-06. Its log held four health-check lines and none of that day's requests, so something had created it afresh after them. The likely reading is that Fleet redeploys an app by itself when the owner approves a key it asked for. This was not watched as it happened; the rotation rows will show whether setting a new value does the same.
+- The edge requests still arrive from `<edge-addr>` two days and one Docker restart on mini later.
+
+Why the app was stopped: its container had exited with code 137 about 36 hours before the check, and another app on mini showed "Up 36 hours" at the same moment. Docker on mini restarted then, and the spike's `compose.yaml` had no restart policy, so the echo stayed down. It now has `restart: unless-stopped`. The hub's bundle needs the same line, or a restart of mini takes the hub down until someone starts it.
+
+Bundle changes Fleet required, if any: none. The bundle in `spikes/s1/` deployed as written, with the key request still open (the variable is empty until the owner approves). The restart policy was added later, for the reason above; Fleet did not ask for it.
 
 ## S2 · Scheduled task instead of a daemon
 

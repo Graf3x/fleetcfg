@@ -2,6 +2,7 @@ services:
   echo:
     image: python:3.12.8-slim-bookworm
     command: ["python", "-u", "/app/echo.py"]
+    restart: unless-stopped
     environment:
       FCFG_CANARY: ${FCFG_CANARY}
     ports:

@@ -30,7 +30,7 @@ internal static class ReleaseTrial
         }
         int code;
         try { code = BoundedProcess.Run(current, ["run", "--trial", "--from-dir", snapshot.Directory], timeout); }
-        catch (ProcessLaunchException)
+        catch (ProcessLaunchException e)
         {
             // No child ran. Restore the parent's rollback chain as well as its canonical image.
             if (older is null) CopyPrevious(previous, current, overwrite: true);
@@ -40,7 +40,7 @@ internal static class ReleaseTrial
                 File.Move(older, previous);
             }
             StateStore.Save(host, beforeSwap);
-            throw new ReleaseException($"release {staged.Version} trial could not start; retry next run");
+            throw new ReleaseException($"release {staged.Version} trial could not start ({e.InnerException?.Message}); retry next run");
         }
         if (older is not null)
         {

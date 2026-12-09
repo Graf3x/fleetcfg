@@ -260,7 +260,7 @@ public class ReleaseTrialTests
         string dir = Path.GetDirectoryName(Current(box))!;
         Directory.CreateDirectory(dir);
         File.Copy(TestHelperTests.Binary, Current(box));
-        using var p = Process.Start(TestHelperTests.Start(Current(box), "hold-lock", Path.Combine(dir, "ready")))!;
+        using var p = TestHelperTests.Launch(TestHelperTests.Start(Current(box), "hold-lock", Path.Combine(dir, "ready")));
         try
         {
             Assert.Equal("READY", await p.StandardOutput.ReadLineAsync(TestContext.Current.CancellationToken));

@@ -46,6 +46,28 @@ public class ReleaseUpdateTests
         Assert.Null(state.FailedPin);
     }
 
+    // A busy candidate image is a launch race, not a bad release (R12b).
+    [Fact]
+    public async Task CandidateStagedWhileOtherThreadsForkIsNotRecordedAsBad()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "ETXTBSY is a Linux exec race");
+        using var box = new Sandbox();
+        using var server = new FixtureForge();
+        using var http = new HttpClient();
+        var updater = new ReleaseUpdate(http, server.Releases);
+        var snapshot = new Snapshot(server.Sha, box.Repo);
+        box.RepoFile("fleetcfg.jsonc", """{"agent":{"version":"1.2.3"}}""");
+        ServeRelease(server, "1.2.3");
+        await using var forks = new ForkPressure();
+        for (int i = 0; i < 40; i++)
+        {
+            var state = new State();
+            var staged = await updater.Prepare(box.Host(), snapshot, state, "1.0.0");
+            Assert.NotNull(staged);
+            Assert.Null(state.FailedPin);
+        }
+    }
+
     [Theory]
     [InlineData("selftest-2")]
     [InlineData("selftest-5")]

@@ -26,14 +26,40 @@ internal sealed class BoundedCommands : ICommandRunner
 
 internal static class BoundedProcess
 {
+    internal const int TextFileBusy = 26; // ETXTBSY on Linux and macOS
+
+    /// <summary>
+    /// Starts a process, retrying briefly while its image is busy. Another thread's fork keeps a copy of any file
+    /// this process just wrote until that child execs, and exec of the image fails with ETXTBSY until then.
+    /// A busy image is not a bad image, so only a launch that stays busy becomes a launch failure.
+    /// </summary>
+    internal static T RetryBusyImage<T>(Func<T> start)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try { return start(); }
+            catch (Win32Exception e) when (attempt < 10 && !OperatingSystem.IsWindows() && e.NativeErrorCode == TextFileBusy)
+            {
+                Thread.Sleep(10 * attempt);
+            }
+            catch (Win32Exception e) { throw new ProcessLaunchException(e); }
+        }
+    }
+
+    private static Process Launch(ProcessStartInfo info) => RetryBusyImage(() =>
+    {
+        var child = new Process { StartInfo = info };
+        try { child.Start(); }
+        catch { child.Dispose(); throw; }
+        return child;
+    });
+
     // The old agent judges both candidates. Keep argv boundaries and inherit diagnostics.
     internal static int Run(string executable, string[] args, TimeSpan deadline)
     {
         var info = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true };
         foreach (string arg in args) info.ArgumentList.Add(arg);
-        using var child = new Process { StartInfo = info };
-        try { child.Start(); }
-        catch (Win32Exception e) { throw new ProcessLaunchException(e); }
+        using var child = Launch(info);
         if (child.WaitForExit(deadline)) return child.ExitCode;
 
         try { child.Kill(entireProcessTree: true); }
@@ -64,9 +90,7 @@ internal static class BoundedProcess
             StandardErrorEncoding = Encoding.UTF8,
         };
         foreach (string arg in args) info.ArgumentList.Add(arg);
-        using var child = new Process { StartInfo = info };
-        try { child.Start(); }
-        catch (Win32Exception e) { throw new ProcessLaunchException(e); }
+        using var child = Launch(info);
         child.StandardInput.Close();
         var stdout = child.StandardOutput.ReadToEndAsync();
         var stderr = child.StandardError.ReadToEndAsync();

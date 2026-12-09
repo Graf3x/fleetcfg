@@ -16,6 +16,9 @@ public class TestHelperTests
         return info;
     }
 
+    /// <summary>Starts a copy this process just wrote. Another test's fork can hold it busy for a moment.</summary>
+    internal static Process Launch(ProcessStartInfo info) => BoundedProcess.RetryBusyImage(() => Process.Start(info)!);
+
     [Fact]
     public async Task RunsAloneAfterRenameAndPreservesArguments()
     {
@@ -23,7 +26,7 @@ public class TestHelperTests
         var renamed = Path.Combine(box.Home, "agent copy" + Path.GetExtension(Binary));
         File.Copy(Binary, renamed);
         var log = box.HomePath("args.json");
-        using var p = Process.Start(Start(renamed, "argv", log, "", "quoted \"value\""))!;
+        using var p = Launch(Start(renamed, "argv", log, "", "quoted \"value\""));
         await p.WaitForExitAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, p.ExitCode);
         using var args = JsonDocument.Parse(File.ReadAllBytes(log));

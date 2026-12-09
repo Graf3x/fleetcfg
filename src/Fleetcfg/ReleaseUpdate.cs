@@ -40,9 +40,9 @@ internal sealed partial class ReleaseUpdate(HttpClient http, Uri origin)
             ready = true;
             return new StagedRelease(pin, staged);
         }
-        catch (ProcessLaunchException)
+        catch (ProcessLaunchException e)
         {
-            throw new ReleaseException($"release {pin} selftest could not start; retry next run");
+            throw new ReleaseException($"release {pin} selftest could not start ({e.InnerException?.Message}); retry next run");
         }
         finally
         {

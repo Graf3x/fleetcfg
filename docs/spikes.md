@@ -2,7 +2,7 @@
 
 Five spikes run before any fleetcfg code depends on their answers. The runbook is `docs/council/plan-m0.md`. Fill each table as its task runs. "n/a" is a valid entry; an empty cell means the check has not run.
 
-This file is public. Write every private address as a placeholder (`<nas-lan-ip>`, `<mini-lan-ip>`, `<nas-tailnet-ip>`, `<mini-tailnet-ip>`, `<docker-gateway>`, `<edge-addr>`, `<navistudio-lan-ip>`), and put the literal value in `local/addresses.md`, which git ignores. CI fails on a private IPv4 address anywhere under `docs/`.
+This file is public. Write every private address as a placeholder (`<nas-lan-ip>`, `<mini-lan-ip>`, `<nas-tailnet-ip>`, `<mini-tailnet-ip>`, `<docker-gateway>`, `<docker-desktop-dns>`, `<edge-addr>`, `<navistudio-lan-ip>`), and put the literal value in `local/addresses.md`, which git ignores. CI fails on a private IPv4 address anywhere under `docs/`.
 
 ## Decisions
 
@@ -10,14 +10,14 @@ Filled in last (plan-m0 Task 13). One sentence per row, stated as a fact.
 
 | Decision | From | Result |
 |---|---|---|
-| `FCFG_EDGE_ADDR` | S1 | `<edge-addr>`: the NAS's address on mini's LAN. The fence works (2026-12-06). |
+| `FCFG_EDGE_ADDR` | S1 | `<edge-addr>`: the edge's address on mini's LAN. The fence works (2026-12-06). |
 | What delivers a rotated key to a running app | S1 | Setting the key. Fleet redeploys every app the key is granted to as part of the set; no restart or redeploy by anyone else is needed. Seen on the `/keys` page; `fleet-key set` was not run. |
 | Windowless approach on Windows | S2 | One console exe with the `consoleAllocationPolicy=detached` manifest. It had no console on all three hosts, and all three are on a build that supports the policy. The WinExe twin also works and is not needed. |
 | Does the task time limit kill child processes | S2 | No, on all three hosts. Task Scheduler ends the task's own process only (ruling R7). |
 | Rename-swap of a running exe | S2 | Works on all three hosts. Overwriting the running exe is refused, renaming it is allowed, and the new file runs while the old process finishes. Deleting the renamed file while it still runs is refused, so M3 must not delete `.prev` in the run that created it. |
 | Workers start the task by themselves after a reboot | S2 |  |
-| Containers reach the internal names unaided | S3 |  |
-| `linux-arm64` build needed now | S4 |  |
+| Containers reach the internal names unaided | S3 | Yes on fleet-mini and on Docker Desktop. **No on the NAS**: the name does not resolve there, and no address of the NAS leads a local container to the edge. Open: leave NAS containers out of v1, or fix the host. |
+| `linux-arm64` build needed now | S4 | No. Both Linux hosts are `x86_64`. |
 | `mcpServers` change needs a T3 restart | S5 |  |
 | `service.env` change needs a T3 restart | S5 |  |
 | Process whose start time means "T3 has restarted" (ruling O5) | S5 |  |
@@ -69,11 +69,11 @@ The forwarding headers were the same in every edge request: `X-Forwarded-For: <d
 
 Fence result: **works, with E = `<edge-addr>`.** Every edge request had that one `remote_addr`, the raw-port request had a different one, and a forged header did not change it.
 
-- `<edge-addr>` is the NAS's own address on mini's LAN (`<lan-b>/24`). Forgejo answers on port 443 at that address, so it is the machine that runs the edge. The edge reaches mini's raw port over that LAN.
+- `<edge-addr>` is an address on mini's LAN (`<lan-b>/24`), and Forgejo answers on port 443 there, so it belongs to whatever runs the edge. Which device that is was not established: on 2026-12-08 a container on the NAS had no route to it (see S3), and the network controller lists no client with that address. The edge reaches mini's raw port over that LAN.
 - `<navistudio-lan-ip>` is navistudio's own address on `<lan-a>/24`: a raw-port request arrives with the caller's real LAN address.
-- `X-Forwarded-For` is useless to the hub. Through the edge it is always `<docker-gateway>`, a Docker bridge address on the NAS, whichever host called. On the raw port it is whatever the client sends. The hub cannot learn the calling host's address from any header; it has only the host name in the request body.
-- `<edge-addr>` is an ordinary LAN address of the NAS. If it changes, a fenced hub refuses every request until `FCFG_EDGE_ADDR` is updated. Give it a fixed lease before M4.
-- Seen in passing: from navistudio the edge also answers on `<edge-addr>:443` (Forgejo's API replied there for `git.int.graf3x.com`). The earlier measurement said the NAS refuses that name on its `<lan-a>/24` address; on its `<lan-b>/24` address it does not. Not tested from a machine that is off the tailnet.
+- `X-Forwarded-For` is useless to the hub. Through the edge it is always `<docker-gateway>`, a Docker bridge address on the machine that runs the edge, whichever host called. On the raw port it is whatever the client sends. The hub cannot learn the calling host's address from any header; it has only the host name in the request body.
+- `<edge-addr>` is an ordinary LAN address. If it changes, a fenced hub refuses every request until `FCFG_EDGE_ADDR` is updated. Give it a fixed lease before M4.
+- Seen in passing: from navistudio the edge also answers on `<edge-addr>:443` (Forgejo's API replied there for `git.int.graf3x.com`). The earlier measurement said the NAS refuses that name on its `<lan-a>/24` address; at `<edge-addr>` it is served. Not tested from a machine that is off the tailnet.
 
 | Rotation step | `sha256_8` | `container_started` |
 |---|---|---|
@@ -143,32 +143,53 @@ What the table says:
 
 ## S3 · Bootstrap with no credentials
 
+Ran on 2026-12-08 against `grafex/agent-config` at commit `6d60d002` and the `spike-m0` prerelease. No token, no git and no tailnet setup inside any container.
+
 | Place | Branch API | Tarball | Release asset | Checksum | Notes (`gitOnPath`, `resolv.conf`) |
 |---|---|---|---|---|---|
-| navistudio | | | | | |
-| lainskylake | | | | | |
-| minisserver | | | | | |
-| Container on navistudio (Docker Desktop) | | | | n/a | |
-| Container on fleet-mini (`fcfg-probe-mini`) | | | | n/a | |
-| Container on grafexnas (`fcfg-probe-nas`) | | | | n/a | |
+| navistudio | ok | ok (449 bytes, 3 entries, manifest present) | ok | ok | git on PATH |
+| lainskylake | ok | ok (449 bytes, 3 entries, manifest present) | ok | ok | git on PATH |
+| minisserver | unreachable on 2026-12-08 | | | | to be rerun |
+| Container on navistudio (Docker Desktop) | ok | ok | ok | n/a | `CHECK pass`. `nameserver <docker-desktop-dns>`, Docker Desktop's own resolver |
+| Container on fleet-mini (`fcfg-probe-mini`) | ok | ok | ok | n/a | `CHECK pass`. `nameserver 127.0.0.11`, which forwards to the host's resolver; search domain is the tailnet's |
+| Container on grafexnas (`fcfg-probe-nas`) | **FAIL**: name not found | not reached | ok | n/a | `CHECK fail (3)`. `nameserver 127.0.0.11 \| options ndots:0` |
 
-Bundle changes Fleet required, if any:
+Bundle changes Fleet required, if any: none. Both bundles deployed as written. Fleet also accepted `dns:` and `extra_hosts:` in `compose.yaml` during the tests below.
+
+**Result: pass everywhere that ran, except containers on the NAS.** A container on the NAS reaches GitHub but not `git.int.graf3x.com`. Three attempts, all from a Fleet container on the NAS:
+
+| Attempt | What happened |
+|---|---|
+| Docker's default resolver (the design's assumption) | The name does not resolve (NXDOMAIN). The NAS's own resolver does not know `*.int.graf3x.com`. |
+| `dns: [100.100.100.100]` | The name resolves to `<nas-tailnet-ip>`, but port 443 there answers with the NAS's own web server (`Server: nginx`, a certificate for another name, 404), not the edge. |
+| `extra_hosts` pointing the name at `<edge-addr>` | "No route to host". |
+
+From a NAS container, port 443 on `<nas-lan-ip>` and on the Docker gateway also reach that same nginx. So no address tried from there leads to the edge, and no compose option fixes it. Everything a container on the NAS would need sits behind the edge: the config repo and the hub.
+
+What this means:
+
+- The design's sentence "Containers must use their host's DNS resolver (Docker's default)" holds on mini and on Docker Desktop. It is not enough on the NAS.
+- `fleetcfg exec` in a container on the NAS cannot fetch config or reach the hub today. That needs a decision before M5's acceptance test names the NAS: either leave the NAS out of container support in v1, or fix the host so that its containers can resolve and reach the edge. It is not something fleetcfg's code can solve.
+- Nothing in M2 or M3 is contradicted. The anonymous release download worked in every place, the NAS included.
+- The unpacker in `src/Fleetcfg/SnapshotCache.cs` matches what Forgejo sends: one `pax_global_header` entry, one enclosing directory named after the repo (`agent-config/`, with no commit id in the name), then plain files.
 
 ## S4 · AOT baseline
 
 | Place | Probe result | OS / kernel | Architecture | glibc |
 |---|---|---|---|---|
-| navistudio | | | | n/a |
-| lainskylake | | | | n/a |
-| minisserver | | | | n/a |
-| Container on navistudio | | | | |
-| Container on fleet-mini | | | | |
-| Container on grafexnas | | | | |
+| navistudio | `RESULT pass`, exit 0 | Windows 10.0.26200 | x64 | n/a |
+| lainskylake | `RESULT pass`, exit 0 | Windows 10.0.26300 | x64 | n/a |
+| minisserver | unreachable on 2026-12-08 | | | n/a |
+| Container on navistudio | `RESULT pass`, exit 0 | Debian 12 on kernel 6.18.58.1-microsoft-standard-WSL2 | x86_64 | 2.36 |
+| Container on fleet-mini | `RESULT pass`, exit 0 | Debian 12 on kernel 6.8.0-151-generic | x86_64 | 2.36 |
+| Container on grafexnas | `RESULT fail (2)`: the binary ran and did JSON and an HTTPS download from GitHub; the two Forgejo steps failed for the S3 reason, so gzip and tar did not run there | Debian 12 on kernel 4.4.302+ | x86_64 | 2.36 |
 
-- SDK version in CI:
-- Probe size, win-x64 / linux-x64:
-- Tar entry types Forgejo sends besides files and directories:
-- Output on bare `debian:12-slim` (no libssl3):
+- SDK version in CI: 10.0.404 on both runners (the `spikes` workflow run that built `spike-m0`).
+- Probe size, win-x64 / linux-x64: 5,430,272 / 6,593,976 bytes.
+- Tar entry types Forgejo sends besides files and directories: one `GlobalExtendedAttributes` entry named `pax_global_header`, first in the archive. Nothing else.
+- Output on bare `debian:12-slim` (no libssl3): `OK glibc: 2.36`, `OK jsonc-inline`, then `No usable version of libssl was found` and the process dies with exit code 139. No `RESULT` line and no exception.
+
+**Result: pass.** Native AOT does HTTPS, gzip, tar and source-generated JSON with comments on Windows and in Debian 12 containers. Both Linux hosts are `x86_64`, so `linux-x64` is enough and no `linux-arm64` build is needed. The NAS runs a 4.4 kernel and the binary starts and does HTTPS there.
 
 ## S5 · T3 reload and plugin commands
 
